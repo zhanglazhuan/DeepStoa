@@ -1,5 +1,0 @@
-# English-only sample deck
-@id=cs_01 How many bits are in a byte?|8 bits.
-@id=cs_02 What ordering does a stack use?|Last in, first out (LIFO).
-@id=cs_03 What ordering does a queue use?|First in, first out (FIFO).
-@id=cs_04 How do RAM and Flash differ?|RAM usually loses data when power is removed.\nFlash retains data without power.

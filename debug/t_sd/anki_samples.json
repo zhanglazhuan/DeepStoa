@@ -1,0 +1,30 @@
+[
+  {
+    "path": "Computing/Basics.txt",
+    "content": "# English-only sample deck\r\n@id=cs_01 How many bits are in a byte?|8 bits.\r\n@id=cs_02 What ordering does a stack use?|Last in, first out (LIFO).\r\n@id=cs_03 What ordering does a queue use?|First in, first out (FIFO).\r\n@id=cs_04 How do RAM and Flash differ?|RAM usually loses data when power is removed.\\nFlash retains data without power.\r\n"
+  },
+  {
+    "path": "Computing/Networking/Basics.txt",
+    "content": "# English-only sample deck\r\n@id=net_01 What is the main purpose of DNS?|To resolve domain names to IP addresses.\r\n@id=net_02 What does TCP provide?|A reliable, ordered, connection-oriented byte stream.\r\n@id=net_03 What does HTTP status 404 mean?|The server could not find the requested resource.\r\n@id=net_04 What does HTTPS add to HTTP?|TLS encryption, integrity protection, and authentication.\r\n"
+  },
+  {
+    "path": "English/Exams/CET4/Vocabulary.txt",
+    "content": "# English-only sample deck\r\n@id=word_01 accomplish|To complete a task successfully.\r\n@id=word_02 benefit|An advantage or helpful result.\r\n@id=word_03 significant|Important or large enough to matter.\r\n"
+  },
+  {
+    "path": "English/Phrases.txt",
+    "content": "# English-only sample deck\r\n@id=phrase_01 make progress|To move closer to a goal.\r\n@id=phrase_02 take a break|To stop working briefly and rest.\r\n@id=phrase_03 step by step|One stage at a time.\r\n"
+  },
+  {
+    "path": "English/Vocabulary.txt",
+    "content": "# English-only sample deck\r\n@id=word_01 apple|A round fruit that grows on a tree.\r\n@id=word_02 curious|Eager to learn or know more.\r\n@id=word_03 persist|To keep trying despite difficulty.\r\n@id=word_04 review|To study something again.\r\n"
+  },
+  {
+    "path": "Mathematics/Basics/Formulas.txt",
+    "content": "# English-only sample deck\r\n@id=math_01 What is the area of a circle?|A = pi * r^2, where r is the radius.\r\n@id=math_02 What is the Pythagorean theorem?|a^2 + b^2 = c^2 for a right triangle, where c is the hypotenuse.\r\n@id=math_03 What is the sum of an arithmetic sequence?|S_n = n * (a_1 + a_n) / 2.\r\n"
+  },
+  {
+    "path": "Quick Start.txt",
+    "content": "# English-only sample deck\r\n@id=demo_01 Where does DeepStoa load decks from?|The SD card directory /sdcard/.deepstoa/anki.\r\n@id=demo_02 What do folders and TXT files represent?|Folders are virtual decks. Each TXT file is a separate real deck.\r\n@id=demo_03 Are TXT files in the same folder merged?|No. Each TXT deck keeps its own cards and review history.\r\n"
+  }
+]

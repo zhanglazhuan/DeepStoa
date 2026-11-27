@@ -1,5 +1,0 @@
-# English-only sample deck
-@id=word_01 apple|A round fruit that grows on a tree.
-@id=word_02 curious|Eager to learn or know more.
-@id=word_03 persist|To keep trying despite difficulty.
-@id=word_04 review|To study something again.

@@ -1,4 +1,0 @@
-# English-only sample deck
-@id=demo_01 Where does DeepStoa load decks from?|The SD card directory /sdcard/.deepstoa/anki.
-@id=demo_02 What do folders and TXT files represent?|Folders are virtual decks. Each TXT file is a separate real deck.
-@id=demo_03 Are TXT files in the same folder merged?|No. Each TXT deck keeps its own cards and review history.

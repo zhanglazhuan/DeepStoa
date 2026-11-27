@@ -1,4 +1,0 @@
-# English-only sample deck
-@id=word_01 accomplish|To complete a task successfully.
-@id=word_02 benefit|An advantage or helpful result.
-@id=word_03 significant|Important or large enough to matter.

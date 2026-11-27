@@ -1,12 +1,11 @@
-set(ANKI_SAMPLE_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../../sdcard/.deepstoa/anki")
+set(ANKI_SAMPLE_DATA "${CMAKE_CURRENT_LIST_DIR}/../anki_samples.json")
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
-file(GLOB_RECURSE ANKI_SAMPLE_FILES CONFIGURE_DEPENDS "${ANKI_SAMPLE_ROOT}/*.txt")
 set(ANKI_SAMPLE_HEADER "${CMAKE_CURRENT_BINARY_DIR}/anki_samples.h")
 add_custom_command(
     OUTPUT "${ANKI_SAMPLE_HEADER}"
     COMMAND ${PYTHON} "${CMAKE_CURRENT_LIST_DIR}/../generate_anki_samples.py"
-            "${ANKI_SAMPLE_ROOT}" "${ANKI_SAMPLE_HEADER}"
-    DEPENDS ${ANKI_SAMPLE_FILES} "${CMAKE_CURRENT_LIST_DIR}/../generate_anki_samples.py"
+            "${ANKI_SAMPLE_DATA}" "${ANKI_SAMPLE_HEADER}"
+    DEPENDS "${ANKI_SAMPLE_DATA}" "${CMAKE_CURRENT_LIST_DIR}/../generate_anki_samples.py"
             "${CMAKE_CURRENT_LIST_DIR}/../legacy_anki_samples.json"
     VERBATIM
 )

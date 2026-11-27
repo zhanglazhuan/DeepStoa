@@ -1,5 +1,0 @@
-# English-only sample deck
-@id=net_01 What is the main purpose of DNS?|To resolve domain names to IP addresses.
-@id=net_02 What does TCP provide?|A reliable, ordered, connection-oriented byte stream.
-@id=net_03 What does HTTP status 404 mean?|The server could not find the requested resource.
-@id=net_04 What does HTTPS add to HTTP?|TLS encryption, integrity protection, and authentication.

@@ -1,7 +1,9 @@
 # English-only SD card samples
 
-Copy `.deepstoa` to the SD card root, or flash `debug/t_sd` to provision the card
-in the device. Existing files are kept. All sample paths and card contents use
+Flash `debug/t_sd` to provision the SD card in the device. Existing files are kept.
+Sample source text is stored in `anki_samples.json`; the build embeds it in the
+test image. The `/sdcard/.deepstoa/anki` directory exists only on the mounted
+device SD card, never as a directory in this repository. All sample paths and card contents use
 ASCII characters so they work without Chinese fonts.
 
 7 TXT decks, 24 cards, and 7 virtual folder decks:
