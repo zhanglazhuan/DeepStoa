@@ -8,9 +8,11 @@
 extern "C" {
 #endif
 
-/* Init ADC + CHAG, take one sample, and start the 5-minute periodic sampler.
- * Fires APP_EVENT_BATTERY_CHANGED when the status-bar icon bucket or charging
- * state changes. Call after LVGL + the status bar are initialized. */
+/* V1.1 GPIO7 ADC x2; AW9523 P1.0 USB / P1.1 CHAG, both active low.
+ * Sample voltage every 60s, charging every 5s, plus an initial sample.
+ * Fire APP_EVENT_BATTERY_CHANGED on percentage/charging/validity changes.
+ * Call on the LVGL thread after display/shared I2C and status bar init.
+ * Does not reset AW9523 or reconfigure its bus or power rails. */
 void battery_init(void);
 
 /** Optional board-provided battery gauge backend. Both callbacks are required. */
@@ -26,8 +28,9 @@ void battery_set_backend(const battery_backend_t *backend);
 /* Last quantized percent 0..100 (-1 before the first sample). */
 int  battery_get_percent(void);
 
-/* Last charging state (CHAG low). */
+/* USB present and CHAG low; false when unknown. */
 bool battery_is_charging(void);
+bool battery_charging_is_known(void);
 
 #ifdef __cplusplus
 }

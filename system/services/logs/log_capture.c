@@ -39,7 +39,7 @@ static void on_app_event(app_event_t event, const void *data)
         if (b) {
             char buf[64];
             snprintf(buf, sizeof(buf), "{\"pct\":%d,\"chg\":%s}",
-                     b->percent, b->charging ? "true" : "false");
+                     b->percent, b->charging_known ? (b->charging ? "true" : "false") : "null");
             log_event("sys", "battery", buf);
         }
         break;

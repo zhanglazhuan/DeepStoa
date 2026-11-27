@@ -17,8 +17,8 @@
 namespace fiction_epub {
 
 static const char* TAG = "EPUB_CONVERT";
-static const char* kBookmarkDir = "/sdcard/bookmarks";
-static const char* kCacheDir = "/sdcard/bookmarks/epub_cache";
+static const char* kBookmarkDir = "/sdcard/.deepstoa/reader";
+static const char* kCacheDir = "/sdcard/.deepstoa/reader/epub_cache";
 
 static bool ensure_directory(const char* path)
 {

@@ -8,6 +8,7 @@
 typedef struct PomodoroModel {
     pomodoro_state_t state;
     uint32_t remaining_s;
+    bool is_break;
 } PomodoroModel;
 
 bool pomodoro_model_init(PomodoroModel **out);

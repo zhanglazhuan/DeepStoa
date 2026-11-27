@@ -1,0 +1,4 @@
+# English-only sample deck
+@id=math_01 What is the area of a circle?|A = pi * r^2, where r is the radius.
+@id=math_02 What is the Pythagorean theorem?|a^2 + b^2 = c^2 for a right triangle, where c is the hypotenuse.
+@id=math_03 What is the sum of an arithmetic sequence?|S_n = n * (a_1 + a_n) / 2.

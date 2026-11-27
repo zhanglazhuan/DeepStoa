@@ -1,0 +1,5 @@
+menu "DeepStoa OTA"
+config DEEPSTOA_OTA_MANIFEST_URL
+    string "GitHub Release manifest URL"
+    default "https://github.com/zhanglazhuan/DeepStoa/releases/latest/download/manifest.json"
+endmenu

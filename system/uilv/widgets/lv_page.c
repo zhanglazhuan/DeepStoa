@@ -65,6 +65,8 @@ Page lv_page_create(const char *title, bool allow_back, lv_event_cb_t back_cb, v
         lv_obj_remove_style_all(btn_back);
         lv_obj_set_size(btn_back, 40, 40);
     }
+    /* Inset both the back button and its placeholder to match the right slot. */
+    lv_obj_set_style_margin_left(btn_back, 12, LV_PART_MAIN);
 
     /* 5. Title — 32px Montserrat, flex-grow to fill remaining header space */
     lv_obj_t *title_lbl;

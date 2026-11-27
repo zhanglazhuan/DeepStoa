@@ -6,7 +6,8 @@
 
 #include "model.h"
 
-#define ANKI_SOURCE_ROOT "/sdcard/anki"
+#include "app_storage.h"
+#define ANKI_SOURCE_ROOT APP_DATA_ROOT "/anki"
 #define ANKI_MAX_SOURCE_LINES 20000U
 #define ANKI_MAX_SOURCE_BYTES (12U * 1024U * 1024U)
 

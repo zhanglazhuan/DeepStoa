@@ -13,6 +13,7 @@
 #include "view_wifi.h"
 #include "controller_wifi.h"
 #include "wifi_manager.h"
+#include "wifi_service.h"
 #include "wifi_store.h"
 
 static const char *TAG = "settings_ctrl_wifi";
@@ -31,6 +32,7 @@ typedef enum {
 
 typedef struct {
     wifi_req_op_t op;
+    uint32_t generation;
     char ssid[WIFI_SSID_MAX];
     char pwd[WIFI_PWD_MAX];
 } wifi_req_t;
@@ -43,11 +45,15 @@ static void auto_connect_best_known(settings_model_wifi_t *w);
 static SettingsApp   *s_app;
 static TaskHandle_t   s_worker;
 static QueueHandle_t  s_queue;
+static lv_timer_t *s_status_timer;
+static bool s_follow_service;
+static uint32_t s_generation;
 
 /* worker 把结果写这里，再 lv_async_call 弹回 LVGL 线程消费。
  * 同一时刻只有一个请求在跑（队列长度 1 + busy 标志），所以单份缓冲够用。 */
 static struct {
     wifi_req_op_t op;
+    uint32_t generation;
     bool          ok;
     char          err[64];
     wifi_ap_record_t recs[WIFI_SCAN_MAX];
@@ -67,7 +73,7 @@ static void refresh_ui(void)
 static void apply_result_cb(void *arg)
 {
     (void)arg;
-    if (!s_app || !s_app->model) return;
+    if (!s_app || !s_app->model || s_result.generation != s_generation) return;
     settings_model_wifi_t *w = &s_app->model->wifi;
 
     w->busy = false;
@@ -76,19 +82,19 @@ static void apply_result_cb(void *arg)
 
     switch (s_result.op) {
     case REQ_ENABLE:
-        w->enabled = s_result.ok ? 1 : 0;
-        settings_model_save_wifi(s_app);
-        /* 先扫一遍，扫完再挑"信号最强的已知网络"连过去。
-         * 不直接重连最后一个 —— 那个可能根本不在附近。 */
-        if (s_result.ok) settings_controller_wifi_scan();
+        w->enabled = wifi_manager_is_radio_on();
+        w->state = wifi_is_connected() ? WIFI_UI_CONNECTED : WIFI_UI_DISCONNECTED;
+        if (wifi_is_connected()) wifi_get_info(&w->current);
+        /* Radio preference and automatic connection are owned by wifi_service. */
+
         break;
 
     case REQ_DISABLE:
-        w->enabled       = 0;
+        w->enabled       = wifi_manager_is_radio_on();
         w->state         = WIFI_UI_DISCONNECTED;
         w->scanned_count = 0;
         memset(&w->current, 0, sizeof(w->current));
-        settings_model_save_wifi(s_app);
+
         break;
 
     case REQ_SCAN:
@@ -153,15 +159,17 @@ static void worker_task(void *arg)
 
         memset(&s_result, 0, sizeof(s_result));
         s_result.op = req.op;
+        s_result.generation = req.generation;
         esp_err_t err = ESP_OK;
 
+        wifi_service_begin();
         switch (req.op) {
         case REQ_ENABLE:
-            err = wifi_start();
+            err = wifi_service_set_enabled(true);
             break;
 
         case REQ_DISABLE:
-            err = wifi_stop();
+            err = wifi_service_set_enabled(false);
             break;
 
         case REQ_SCAN:
@@ -169,9 +177,8 @@ static void worker_task(void *arg)
             break;
 
         case REQ_CONNECT:
-            /* 密码为空 = 用已保存的凭据重连 */
-            err = (req.pwd[0] == '\0') ? wifi_reconnect()
-                                       : wifi_connect(req.ssid, req.pwd);
+            /* Honor the selected SSID, including open networks with an empty password. */
+            err = wifi_connect(req.ssid, req.pwd);
             break;
 
         case REQ_DISCONNECT:
@@ -183,6 +190,7 @@ static void worker_task(void *arg)
             break;
         }
 
+        wifi_service_end();
         s_result.ok = (err == ESP_OK);
         if (!s_result.ok) {
             /* 文案面向用户，具体错误码进日志 */
@@ -214,7 +222,7 @@ static void submit(wifi_req_op_t op, const char *ssid, const char *pwd,
         return;
     }
 
-    wifi_req_t req = { .op = op };
+    wifi_req_t req = { .op = op, .generation = s_generation };
     if (ssid) snprintf(req.ssid, sizeof(req.ssid), "%s", ssid);
     if (pwd)  snprintf(req.pwd,  sizeof(req.pwd),  "%s", pwd);
 
@@ -314,10 +322,35 @@ bool settings_controller_wifi_is_saved(const char *ssid)
 
 /* ── 生命周期 ─────────────────────────────────────────────────────── */
 
+static void sync_service_status(lv_timer_t *timer)
+{
+    (void)timer;
+    if (!s_app || !s_app->model) return;
+    settings_model_wifi_t *w = &s_app->model->wifi;
+    if (w->busy && !s_follow_service) return;
+    bool busy = wifi_service_busy();
+    bool enabled = wifi_manager_is_radio_on();
+    int state = wifi_is_connected() ? WIFI_UI_CONNECTED :
+                (busy && enabled ? WIFI_UI_CONNECTING : WIFI_UI_DISCONNECTED);
+    bool changed = w->enabled != enabled || w->state != state || w->busy != busy;
+    s_follow_service = busy;
+    w->enabled = enabled;
+    w->state = state;
+    w->busy = busy;
+    snprintf(w->busy_text, sizeof(w->busy_text), "%s", busy ? "Connecting..." : "");
+    if (wifi_is_connected()) wifi_get_info(&w->current);
+    else if (!busy) memset(&w->current, 0, sizeof(w->current));
+    if (changed) refresh_ui();
+}
+
 void settings_controller_wifi_init(struct SettingsApp *app)
 {
+    ++s_generation;
     s_app = app;
-    if (s_worker) return;   /* 只建一次 */
+    s_follow_service = false;
+    if (!s_status_timer) s_status_timer = lv_timer_create(sync_service_status, 500, NULL);
+    sync_service_status(NULL);
+    if (s_worker) return;   /* Worker survives Settings close/reopen. */
 
     s_queue = xQueueCreate(2, sizeof(wifi_req_t));
     if (!s_queue) {
@@ -332,13 +365,7 @@ void settings_controller_wifi_init(struct SettingsApp *app)
         return;
     }
 
-    /* 上次是开着的就恢复电台。REQ_ENABLE 完成后会自动扫描，
-     * 扫完再挑信号最强的已知网络连上 —— 用户不该每次开机手动来一遍。 */
-    if (app->model && app->model->wifi.enabled) {
-        ESP_LOGI(TAG, "restoring Wi-Fi (was enabled, %u saved network(s))",
-                 wifi_store_count());
-        submit(REQ_ENABLE, NULL, NULL, "Turning on...");
-    }
+
 }
 
 void settings_controller_wifi_deinit(void)
@@ -346,5 +373,8 @@ void settings_controller_wifi_deinit(void)
     /* worker 和队列刻意不销毁：Settings app 可能被反复开关，
      * 而正在进行的连接不该因为退出设置页就被打断。
      * 只是断开和 app 的联系，避免回调里碰到已释放的 model。 */
+    if (s_status_timer) { lv_timer_delete(s_status_timer); s_status_timer = NULL; }
+    s_follow_service = false;
+    ++s_generation;
     s_app = NULL;
 }

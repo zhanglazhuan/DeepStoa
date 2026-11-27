@@ -1,6 +1,17 @@
 # DeepStoa — ESP-IDF v5.5.3 project
 cmake_minimum_required(VERSION 3.16)
 
+# Keep factory images and OTA releases on the same checked-in version.
+file(STRINGS "${CMAKE_SOURCE_DIR}/version.txt" DEEPSTOA_VERSION)
+if(NOT DEEPSTOA_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+    message(FATAL_ERROR "version.txt must contain a numeric x.y.z version")
+endif()
+if(DEFINED PROJECT_VER AND NOT PROJECT_VER STREQUAL DEEPSTOA_VERSION)
+    message(FATAL_ERROR "PROJECT_VER differs from version.txt; remove the override with idf.py -U PROJECT_VER reconfigure")
+endif()
+set(PROJECT_VER "${DEEPSTOA_VERSION}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/version.txt")
+
 set(EXTRA_COMPONENT_DIRS
     ${CMAKE_SOURCE_DIR}/drivers/aw9523
     ${CMAKE_SOURCE_DIR}/drivers/board_audio
@@ -44,6 +55,10 @@ set(EXTRA_COMPONENT_DIRS
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(DeepStoa)
+if(CONFIG_APP_PROJECT_VER_FROM_CONFIG)
+    message(FATAL_ERROR "Disable CONFIG_APP_PROJECT_VER_FROM_CONFIG; use version.txt")
+endif()
+include(cmake/codec_i2s_guard.cmake)
 
 # Workaround GCC ICE (Segfault during IRA pass) in esp_lcd_panel_rgb.c
 # triggered by SPIRAM=y inflating code paths. We don't use RGB LCD at all,

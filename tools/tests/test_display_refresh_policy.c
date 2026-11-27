@@ -14,8 +14,32 @@ static void assert_rect(epd_refresh_rect_t actual,
 
 int main(void)
 {
+    uint8_t shown[] = {0xff, 0x00, 0x55};
+    uint8_t next[] = {0xff, 0x00, 0x55};
+    /* A queued transient A->B->A must not replay an unchanged hardware frame. */
+    assert(!epd_refresh_frame_needed(false, true, next, shown, sizeof(next)));
+    next[1] = 0x80;
+    assert(epd_refresh_frame_needed(false, true, next, shown, sizeof(next)));
+    next[1] = shown[1];
+    assert(!epd_refresh_frame_needed(false, true, next, shown, sizeof(next)));
+    assert(epd_refresh_frame_needed(true, true, next, shown, sizeof(next)));
+    assert(epd_refresh_frame_needed(false, false, next, shown, sizeof(next)));
+    assert(epd_refresh_frame_needed(false, true, next, NULL, sizeof(next)));
     const epd_refresh_rect_t input = {16, 147, 463, 194};
     epd_refresh_rect_t window;
+    const epd_refresh_rect_t status = {0, 0, 479, 39};
+    const epd_refresh_rect_t clock = {8, 8, 87, 31};
+    assert(epd_refresh_rect_contains(&status, &clock));
+    assert(!epd_refresh_rect_contains(&status, &input));
+    const epd_refresh_rect_t combined = {8, 8, 463, 194};
+    assert(!epd_refresh_rect_contains(&status, &combined));
+    /* Both windows are allowed; the gap between them remains excluded. */
+    assert(epd_refresh_point_in_rect(8, 8, &status));
+    assert(epd_refresh_point_in_rect(16, 147, &input));
+    assert(!epd_refresh_point_in_rect(16, 100, &input));
+    assert(!epd_refresh_point_in_rect(16, 100, &status));
+    assert(!epd_refresh_point_in_rect(480, 39, &status));
+    assert(!epd_refresh_rect_contains(NULL, &clock));
 
     /* Ascenders, descenders and short glyphs must all drive the same panel
      * window; otherwise differential EPD addressing visibly moves text. */
@@ -40,6 +64,6 @@ int main(void)
     assert(epd_refresh_choose_window(&ascender, false, NULL, &window));
     assert_rect(window, 28, 152, 48, 185);
 
-    puts("PASS: input refresh window is stable and keyboard redraw is rejected");
+    puts("PASS: stable window, queued identical frames dropped, forced baselines retained");
     return 0;
 }

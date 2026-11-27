@@ -14,11 +14,17 @@ idf_component_register(
         "flash_control.c"
         "../../drivers/gdem0397t81p/Display_EPD_W21.c"
         "display_refresh_policy.c"
+        "display_scheduler.c"
+        "display_panel.c"
+        "display_panel_profile.c"
+        "display_gdem_backend.c"
         "display_control.c"
         "touch_control.c"
         "sd_control.c"
         "fs_control.c"
         "vibration_control.c"
+        "voice_recording.c"
+        "app_storage.c"
     INCLUDE_DIRS
         "${FDB_ROOT}/inc"
         "${FDB_ROOT}/port/fal/inc"
@@ -34,6 +40,8 @@ idf_component_register(
         fatfs
         sdmmc
     PRIV_REQUIRES aw9523
+        board_audio
+        esp-sr
         ft6336
         esp_timer
 )

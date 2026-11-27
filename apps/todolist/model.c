@@ -1,3 +1,4 @@
+#include "app_storage.h"
 #include <string.h>
 #include <time.h>
 #include "esp_system.h"
@@ -397,7 +398,7 @@ void todolist_model_config_set(uint32_t task_duration_min, uint32_t rest_duratio
 // 从 FlashDB 加载配置
 void todolist_model_config_load(TodoListModel* model) {
     struct fdb_blob blob;
-    size_t saved_len = fdb_kv_get_blob(&g_kvdb, "app_cfg", fdb_blob_make(&blob, &model->config, sizeof(todolist_config_t)));
+    size_t saved_len = app_storage_get_blob("todolist", "app_cfg", fdb_blob_make(&blob, &model->config, sizeof(todolist_config_t)));
 
     // 如果没有找到配置，或者大小不匹配，则使用默认值
     if (saved_len != sizeof(todolist_config_t)) {
@@ -414,7 +415,7 @@ void todolist_model_config_load(TodoListModel* model) {
 void todolist_model_config_save(TodoListModel* model) {
     if (model == NULL) return;
     struct fdb_blob blob;
-    fdb_err_t err = fdb_kv_set_blob(&g_kvdb, "app_cfg", fdb_blob_make(&blob, &model->config, sizeof(todolist_config_t)));
+    fdb_err_t err = app_storage_set_blob("todolist", "app_cfg", fdb_blob_make(&blob, &model->config, sizeof(todolist_config_t)));
     if (err == FDB_NO_ERR) {
         ESP_LOGI(TAG, "Config saved to FlashDB.");
     } else {

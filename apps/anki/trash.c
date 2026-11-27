@@ -1,3 +1,4 @@
+#include "app_storage.h"
 #include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
@@ -149,8 +150,8 @@ static void remove_group_directory(const AnkiTrashEntry *entries, uint16_t count
 static bool delete_key_if_present(const char *key)
 {
     struct fdb_blob blob;
-    fdb_kv_get_blob(&g_kvdb, key, fdb_blob_make(&blob, NULL, 0));
-    return blob.saved.len == 0 || fdb_kv_del(&g_kvdb, key) == FDB_NO_ERR;
+    app_storage_get_blob("anki", key, fdb_blob_make(&blob, NULL, 0));
+    return blob.saved.len == 0 || app_storage_del("anki", key) == FDB_NO_ERR;
 }
 
 static bool delete_card_data(uint32_t deck_id)
@@ -215,7 +216,7 @@ bool anki_trash_recycle_deck(AnkiModel *model, int deck_idx)
         if (selected[i] && model->decks[i].sd_file_path[0]) needs_directory = true;
     }
     if (needs_directory &&
-        (!ensure_directory("/sdcard/anki") ||
+        (!app_storage_ensure_dir("anki", NULL) ||
          !ensure_directory(ANKI_TRASH_ROOT) ||
          mkdir(group_dir, 0775) != 0)) {
         ESP_LOGE(TAG, "cannot create recycle directory %s: errno=%d", group_dir, errno);

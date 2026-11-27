@@ -3,6 +3,7 @@
 #include "page_navigator.h"
 #include "esp_log.h"
 #include "log_system.h"
+#include "display_control.h"
 
 static const char *TAG = "nav";
 
@@ -99,6 +100,7 @@ void page_navigator_navigate_to(page_navigator_t *nav, app_handle_t app, int pag
 
 	if (new_screen) {
 		lv_screen_load(new_screen);
+		epd_display_scene_changed();
 		release_old_page_context(old_screen, old_context, nav->nav_ctx);
 		if (old_screen) lv_obj_delete_async(old_screen);
 		/* current_page 必须对所有调用方都成立，不能只靠 PAGE_NAVIGATE_TO 宏在
@@ -139,6 +141,7 @@ bool page_navigator_navigate_pop(page_navigator_t *nav, app_handle_t app)
 	lv_obj_t *new_screen = builder(app, NULL);
 	if (new_screen) {
 		lv_screen_load(new_screen);
+		epd_display_scene_changed();
 		release_old_page_context(old_screen, old_context, nav->nav_ctx);
 		if (old_screen) lv_obj_delete_async(old_screen);
 		nav->current_page = prev_id;

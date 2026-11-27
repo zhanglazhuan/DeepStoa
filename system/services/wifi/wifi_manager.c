@@ -17,6 +17,7 @@
  */
 
 #include "wifi_manager.h"
+#include "wifi_diagnostics.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -111,7 +112,7 @@ esp_err_t wifi_manager_init(void)
     ESP_ERROR_CHECK(esp_event_handler_instance_register(
         WIFI_EVENT, ESP_EVENT_ANY_ID, &event_handler, NULL, NULL));
     ESP_ERROR_CHECK(esp_event_handler_instance_register(
-        IP_EVENT, IP_EVENT_STA_GOT_IP, &event_handler, NULL, NULL));
+        IP_EVENT, ESP_EVENT_ANY_ID, &event_handler, NULL, NULL));
 
     /* Set mode */
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
@@ -626,6 +627,7 @@ static void event_handler(void *arg, esp_event_base_t event_base,
                      ev->bssid[2], ev->bssid[3], ev->bssid[4], ev->bssid[5]);
             s_wifi_ctx.connected = false;
             clear_cached_info();
+            app_event_fire(APP_EVENT_WIFI_DISCONNECTED, NULL);
             xEventGroupSetBits(s_wifi_ctx.event_group, WIFI_DISCONNECTED_BIT);
             if (s_wifi_ctx.on_disconnected) {
                 s_wifi_ctx.on_disconnected();
@@ -642,12 +644,19 @@ static void event_handler(void *arg, esp_event_base_t event_base,
             break;
         }
 
+    } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_LOST_IP) {
+        s_wifi_ctx.connected = false;
+        clear_cached_info();
+        app_event_fire(APP_EVENT_WIFI_DISCONNECTED, NULL);
+        ESP_LOGW(TAG, "Station lost IP; network unavailable until DHCP succeeds");
     } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
 
         ip_event_got_ip_t *ev = (ip_event_got_ip_t *)event_data;
         ESP_LOGI(TAG, "Got IP: " IPSTR, IP2STR(&ev->ip_info.ip));
         s_wifi_ctx.connected = true;
         update_cached_info();
+        app_event_fire(APP_EVENT_WIFI_CONNECTED, NULL);
+        wifi_diagnostics_start();
         xEventGroupSetBits(s_wifi_ctx.event_group, WIFI_CONNECTED_BIT);
         if (s_wifi_ctx.on_connected) {
             s_wifi_ctx.on_connected(&s_wifi_ctx.cached_info);

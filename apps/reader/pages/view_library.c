@@ -50,8 +50,8 @@ static void draw_books(ReaderApp *app) {
         lv_label_set_text(empty, !app->model->storage_ready
             ? "SD card is not mounted"
             : app->model->library_available
-                ? "No TXT or EPUB books in /sdcard/books"
-                : "Cannot open /sdcard/books");
+                ? "No TXT or EPUB books in /sdcard/.deepstoa/reader/books"
+                : "Cannot open /sdcard/.deepstoa/reader/books");
         return;
     }
 

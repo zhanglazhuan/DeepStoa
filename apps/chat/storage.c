@@ -1,3 +1,4 @@
+#include "app_storage.h"
 #include <stdio.h>
 #include <string.h>
 #include "esp_log.h"
@@ -53,7 +54,7 @@ bool chat_storage_save_index(ChatModel *model)
     idx.id_generator      = model->id_generator;
 
     struct fdb_blob blob;
-    fdb_err_t err = fdb_kv_set_blob(&g_kvdb, KV_SESS_IDX,
+    fdb_err_t err = app_storage_set_blob("chat", KV_SESS_IDX,
                                     fdb_blob_make(&blob, &idx, sizeof(idx)));
     if (err != FDB_NO_ERR) {
         ESP_LOGE(TAG, "save index failed: %d", (int)err);
@@ -78,7 +79,7 @@ bool chat_storage_save_messages(ChatModel *model)
     msg_key(key, sizeof(key), model->active_session_id);
 
     struct fdb_blob blob;
-    fdb_err_t err = fdb_kv_set_blob(&g_kvdb, key,
+    fdb_err_t err = app_storage_set_blob("chat", key,
                                     fdb_blob_make(&blob, &b, sizeof(b)));
     if (err != FDB_NO_ERR) {
         ESP_LOGE(TAG, "save messages(%s) failed: %d", key, (int)err);
@@ -99,7 +100,7 @@ bool chat_storage_load_messages(ChatModel *model, uint32_t session_id)
     memset(&b, 0, sizeof(b));
 
     struct fdb_blob blob;
-    size_t read_len = fdb_kv_get_blob(&g_kvdb, key,
+    size_t read_len = app_storage_get_blob("chat", key,
                                       fdb_blob_make(&blob, &b, sizeof(b)));
     if (read_len != sizeof(b)) {
         /* 新会话或旧格式：当作空会话，不是错误 */
@@ -127,7 +128,7 @@ bool chat_storage_delete_messages(uint32_t session_id)
     if (session_id == 0) return false;
     char key[24];
     msg_key(key, sizeof(key), session_id);
-    fdb_kv_del(&g_kvdb, key);
+    app_storage_del("chat", key);
     return true;
 }
 
@@ -141,7 +142,7 @@ bool chat_storage_load(ChatModel *model)
     memset(&idx, 0, sizeof(idx));
 
     struct fdb_blob blob;
-    size_t read_len = fdb_kv_get_blob(&g_kvdb, KV_SESS_IDX,
+    size_t read_len = app_storage_get_blob("chat", KV_SESS_IDX,
                                       fdb_blob_make(&blob, &idx, sizeof(idx)));
     if (read_len != sizeof(idx)) {
         ESP_LOGI(TAG, "no saved index (first run)");

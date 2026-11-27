@@ -13,6 +13,10 @@ typedef struct {
     lv_timer_t * timer;              // 轮询定时器（只唤醒 CPU，不一定刷面板）
     uint32_t     last_display_key;   // 上一次真正推到面板的显示值
     bool         has_display_key;
+    lv_timer_t * pause_probe;
+    uint32_t pause_refresh_count;
+    bool pause_probe_settled;
+    uint8_t pause_probe_samples;
 } TodoListTimerController;
 
 // 前向声明主 Controller

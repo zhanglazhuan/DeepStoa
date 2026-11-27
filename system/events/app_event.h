@@ -52,8 +52,9 @@ typedef struct {
 
 /** Payload for APP_EVENT_BATTERY_CHANGED */
 typedef struct {
-    int  percent;    /* 0..100 */
+    int  percent;    /* 0..100, or -1 before the first valid sample */
     bool charging;
+    bool charging_known;
 } app_event_battery_t;
 
 /* ── Callback ───────────────────────────────────────────────────────────── */

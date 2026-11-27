@@ -7,6 +7,7 @@
 
 #include "deepstoa_v1.h"
 #include "fs_control.h"
+#include "app_storage.h"
 
 static const char *TAG = "fs_control";
 
@@ -47,6 +48,17 @@ esp_err_t fs_control_init(void)
     }
 
     s_mounted = true;
+    const char *apps[] = {"anki", "todolist", "tovo", "reader", "wallpaper",
+        "player", "chat", "mistakebook", "settings", "clock", "calendar",
+        "news", "pomodoro", "weather"};
+    for (size_t i = 0; i < sizeof(apps) / sizeof(apps[0]); ++i)
+        app_storage_ensure_dir(apps[i], NULL);
+    app_storage_ensure_dir("reader", "books");
+    app_storage_ensure_dir("reader", "progress");
+    app_storage_ensure_dir("reader", "epub_progress");
+    app_storage_ensure_dir("reader", "epub_cache");
+    app_storage_ensure_dir("wallpaper", "images");
+    app_storage_ensure_dir("player", "music");
 
     uint64_t total = 0, used = 0;
     fs_control_get_usage(&total, &used);

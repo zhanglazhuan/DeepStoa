@@ -12,6 +12,12 @@ static const char *TAG = "touch_ctrl";
 
 lv_indev_t *touch_indev = NULL;
 lv_group_t *input_group = NULL;
+static touch_observer_t s_observer;
+
+void touch_control_set_observer(touch_observer_t observer)
+{
+    s_observer = observer;
+}
 
 // Touch context (updated by ft6336_read)
 static struct {
@@ -52,6 +58,9 @@ static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
     data->point.x = lx;
     data->point.y = ly;
     data->state = s_touch_ctx.pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    if (s_observer && s_observer(&data->point, s_touch_ctx.pressed)) {
+        lv_indev_wait_release(indev);
+    }
 }
 
 void touch_control_init(void)

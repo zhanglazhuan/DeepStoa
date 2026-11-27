@@ -67,7 +67,7 @@ typedef struct {
 
 // ── Update (OTA) ───────────────────────────────────────────────────────
 typedef struct {
-    int  auto_check_enabled;   // 开机后台自动查一次更新
+    int  auto_check_enabled;   // 兼容旧存储布局，固定为 0
     char manifest_url[192];    // 空串表示用 OTA_DEFAULT_MANIFEST_URL
 } settings_model_update_t;
 
@@ -95,7 +95,6 @@ void settings_model_deinit(struct SettingsApp *app);
 void settings_model_save_general(struct SettingsApp *app);
 void settings_model_save_battery(struct SettingsApp *app);
 void settings_model_save_update(struct SettingsApp *app);
-void settings_model_save_wifi(struct SettingsApp *app);
 
 // 不依赖 app 实例读一份持久化的更新设置 —— 开机自动查更新时 Settings app
 // 还没启动，模型也还没分配，只能这样拿。

@@ -1,4 +1,5 @@
 #include "storage.h"
+#include "app_storage.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -8,7 +9,7 @@
 #include "sd_control.h"
 #include "model.h"
 
-#define TODO_DIR "/sdcard/lxj_todolist"
+#define TODO_DIR "/sdcard/.deepstoa/tovo"
 #define TODO_FILE TODO_DIR "/todolist.csv"
 #define TODO_TEMP TODO_DIR "/todolist.tmp"
 #define LEGACY_FILE "/sdcard/todolist/todolist.csv"
@@ -72,8 +73,9 @@ static bool load_file(TovoModel *model, const char *path, bool legacy)
 
 void tovo_storage_load(TovoModel *model)
 {
-    if (!load_file(model, TODO_FILE, false) && !model->load_error)
-        load_file(model, LEGACY_FILE, true);
+    if (!load_file(model, TODO_FILE, false) && !model->load_error &&
+        !load_file(model, "/sdcard/lxj_todolist/todolist.csv", false) && !model->load_error)
+        load_file(model, LEGACY_FILE, true); // read-only legacy sources
     if (model->load_error || model->read_only)
         ESP_LOGW(TAG, "CSV requires attention (read_error=%d, read_only=%d)",
                  model->load_error, model->read_only);
@@ -81,7 +83,7 @@ void tovo_storage_load(TovoModel *model)
 
 bool tovo_storage_save(const TovoModel *model)
 {
-    if (!sd_control_check_exists(TODO_DIR) && !sd_control_create_dir(TODO_DIR))
+    if (!app_storage_ensure_dir("tovo", NULL))
         return false;
     FILE *file = fopen(TODO_TEMP, "w");
     if (!file) return false;
@@ -92,7 +94,7 @@ bool tovo_storage_save(const TovoModel *model)
     }
     if (fflush(file) != 0) ok = false;
     if (fclose(file) != 0) ok = false;
-    if (ok && rename(TODO_TEMP, TODO_FILE) == 0) return true;
+    if (ok && app_storage_replace_file(TODO_TEMP, TODO_FILE)) return true;
     ESP_LOGE(TAG, "could not save CSV: %d", errno);
     remove(TODO_TEMP);
     return false;

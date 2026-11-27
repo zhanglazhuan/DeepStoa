@@ -1,0 +1,4 @@
+# English-only sample deck
+@id=phrase_01 make progress|To move closer to a goal.
+@id=phrase_02 take a break|To stop working briefly and rest.
+@id=phrase_03 step by step|One stage at a time.

@@ -16,7 +16,8 @@
 #include "view_update.h"
 #include "ota.h"
 #include "wifi_manager.h"
-#include "view_update.h"
+#include "wifi_service.h"
+#include "battery.h"
 
 static const char *TAG = "settings_update";
 
@@ -27,8 +28,19 @@ static lv_obj_t          *s_check_btn     = NULL;
 static lv_bottom_sheet_t *s_sheet         = NULL;
 
 static ota_update_info_t  s_target;
+static lv_obj_t *s_screen;
+static lv_timer_t *s_status_poll;
+static uintptr_t s_generation;
+static ota_state_t s_observed_state;
 
 static void toast(const char *msg) { lv_toast_show(msg, 3000); }
+
+static void show_network_status(void)
+{
+    if (wifi_service_busy()) toast("Wi-Fi is busy. Please try again shortly");
+    else if (!wifi_manager_is_radio_on()) toast("Turn on Wi-Fi in Settings > Wi-Fi");
+    else toast("Wi-Fi not connected. Connect in Settings > Wi-Fi");
+}
 
 static const char *manifest_url_of(SettingsApp *app)
 {
@@ -36,7 +48,7 @@ static const char *manifest_url_of(SettingsApp *app)
     return app->model->update.manifest_url[0] ? app->model->update.manifest_url : NULL;
 }
 
-static int current_battery_percent(void) { return -1; }
+static int current_battery_percent(void) { return battery_get_percent(); }
 
 static void size_to_text(int bytes, char *out, size_t max)
 {
@@ -56,8 +68,7 @@ static void close_sheet(void)
 
 static void on_sheet_deleted(lv_event_t *e)
 {
-    (void)e;
-    s_sheet = NULL;
+    if (s_sheet == lv_event_get_user_data(e)) s_sheet = NULL;
 }
 
 static lv_obj_t *open_sheet(const char *title)
@@ -66,7 +77,7 @@ static lv_obj_t *open_sheet(const char *title)
     s_sheet = lv_bottom_sheet_create(lv_screen_active());
     if (!s_sheet) return NULL;
 
-    lv_obj_add_event_cb(s_sheet->overlay, on_sheet_deleted, LV_EVENT_DELETE, NULL);
+    lv_obj_add_event_cb(s_sheet->overlay, on_sheet_deleted, LV_EVENT_DELETE, s_sheet);
     lv_bottom_sheet_add_header(s_sheet, title);
 
     lv_obj_t *content = lv_bottom_sheet_get_content(s_sheet);
@@ -123,14 +134,13 @@ static void add_changelog_lines(lv_obj_t *parent, const char *changelog, int max
 static void on_confirm_install(lv_event_t *e)
 {
     SettingsApp *app = (SettingsApp *)lv_event_get_user_data(e);
-    close_sheet();
-
     ESP_LOGI(TAG, "user confirmed install of v%s", s_target.version);
-    PAGE_NAVIGATE_TO(app, PAGE_UPDATES_DOWNLOAD, &s_target);
-
     if (!ota_install_async(&s_target)) {
         toast(ota_get_error()[0] ? ota_get_error() : "Cannot start update");
+        return;
     }
+    close_sheet();
+    PAGE_NAVIGATE_TO(app, PAGE_UPDATES_DOWNLOAD, &s_target);
 }
 
 static void on_cancel_install(lv_event_t *e)
@@ -156,11 +166,11 @@ static void show_confirm_sheet(SettingsApp *app)
     /* 两条硬性要求放最前面 —— 用户大概率只看第一行 */
     snprintf(notes, sizeof(notes),
              "%s"
-             "Battery must be at least %d%%.\n"
+             "Battery must be at least %d%%, or connect the charger.\n"
              "Do not power off during the update.\n"
              "\n"
-             "Downloads %s over Wi-Fi, about 2 minutes.\n"
-             "The device restarts to apply the update.",
+             "Downloads %s over Wi-Fi.\n"
+             "Choose when to restart after the update is ready.",
              s_target.mandatory ? "This is a required update.\n\n" : "",
              min_batt, size_text);
 
@@ -170,10 +180,12 @@ static void show_confirm_sheet(SettingsApp *app)
     lv_obj_set_width(lbl, LV_PCT(100));
     lv_obj_set_style_text_font(lbl, LV_FONT_TINY, 0);
 
-    bool battery_ok = (battery < 0) || (battery >= min_batt);
+    bool charging = battery_charging_is_known() && battery_is_charging();
+    bool battery_ok = charging || battery >= min_batt;
     if (!battery_ok) {
         lv_obj_t *warn = lv_label_create(content);
-        lv_label_set_text_fmt(warn, "Battery is %d%% - charge before updating.", battery);
+        if (battery < 0) lv_label_set_text(warn, "Battery level unavailable. Connect the charger.");
+        else lv_label_set_text_fmt(warn, "Battery is %d%% - charge before updating.", battery);
         lv_label_set_long_mode(warn, LV_LABEL_LONG_WRAP);
         lv_obj_set_width(warn, LV_PCT(100));
         lv_obj_set_style_text_font(warn, LV_FONT_TINY, 0);
@@ -208,6 +220,11 @@ static void on_install_clicked(lv_event_t *e)
     if (!info) { toast("No update available"); return; }
 
     s_target = *info;          /* 拷一份，后面全程用这份，不再看 pending */
+    ota_state_t state = ota_get_state();
+    if (state == OTA_READY || state == OTA_DOWNLOADING || state == OTA_VERIFYING) {
+        PAGE_NAVIGATE_TO(app, PAGE_UPDATES_DOWNLOAD, &s_target);
+        return;
+    }
     show_confirm_sheet(app);
 }
 
@@ -243,7 +260,7 @@ static void render_update_card(SettingsApp *app, const ota_update_info_t *info)
     lv_obj_set_scrollbar_mode(info_box, LV_SCROLLBAR_MODE_OFF);
 
     lv_obj_t *title = lv_label_create(info_box);
-    lv_label_set_text_fmt(title, "Version %s", info->version);
+    lv_label_set_text_fmt(title, "New version: %s", info->version);
     lv_obj_set_style_text_font(title, LV_FONT_SMALL, 0);
 
     if (info->date[0]) {
@@ -272,14 +289,19 @@ static void render_update_card(SettingsApp *app, const ota_update_info_t *info)
     lv_obj_set_size(install, LV_PCT(100), UI_BTN_H_LARGE);
     lv_obj_add_event_cb(install, on_install_clicked, LV_EVENT_CLICKED, app);
     lv_obj_t *il = lv_label_create(install);
-    lv_label_set_text(il, "Download & Install");
+    ota_state_t state = ota_get_state();
+    lv_label_set_text(il, state == OTA_READY ? "Restart update" :
+                          (state == OTA_DOWNLOADING || state == OTA_VERIFYING) ? "View progress" : "Download & Install");
     lv_obj_center(il);
 }
 
 static void on_check_done(ota_check_result_t result, const ota_update_info_t *info,
                           void *user_data)
 {
-    SettingsApp *app = (SettingsApp *)user_data;
+    if ((uintptr_t)user_data != s_generation) return;
+    SettingsApp *app = &g_settings_app;
+    if (!app->view || !app->model) return;
+    s_observed_state = ota_get_state();
 
     /* 查更新过程中用户可能已经退出这一页了 */
     if (!s_result_zone || !lv_obj_is_valid(s_result_zone)) return;
@@ -291,13 +313,15 @@ static void on_check_done(ota_check_result_t result, const ota_update_info_t *in
     case OTA_CHECK_UPDATE_AVAILABLE:
         render_update_card(app, info);
         break;
-    case OTA_CHECK_UP_TO_DATE:
-        clear_result_zone();
-        toast("Already up to date");
+    case OTA_CHECK_UP_TO_DATE: {
+        char status[96];
+        snprintf(status, sizeof(status), "Already up to date. Current version: %s", ota_running_version());
+        show_status(status);
         break;
+    }
     case OTA_CHECK_ERR_OFFLINE:
         clear_result_zone();
-        toast("No network connection");
+        show_network_status();
         break;
     case OTA_CHECK_ERR_NO_URL:
         clear_result_zone();
@@ -305,7 +329,7 @@ static void on_check_done(ota_check_result_t result, const ota_update_info_t *in
         break;
     case OTA_CHECK_ERR_NETWORK:
         clear_result_zone();
-        toast("Server unreachable");
+        lv_toast_show("Server unreachable", 5000);
         break;
     case OTA_CHECK_ERR_PARSE:
         clear_result_zone();
@@ -315,6 +339,27 @@ static void on_check_done(ota_check_result_t result, const ota_update_info_t *in
         clear_result_zone();
         toast("A check is already running");
         break;
+    case OTA_CHECK_ERR_TIME:
+        clear_result_zone();
+        toast("Set device time or connect to sync");
+        break;
+    }
+}
+
+static void poll_update_state(lv_timer_t *timer)
+{
+    SettingsApp *app = lv_timer_get_user_data(timer);
+    ota_state_t state = ota_get_state();
+    if (state == s_observed_state) return;
+    s_observed_state = state;
+    bool blocked = state == OTA_CHECKING || state == OTA_DOWNLOADING || state == OTA_VERIFYING || state == OTA_READY;
+    if (blocked) lv_obj_add_state(s_check_btn, LV_STATE_DISABLED);
+    else lv_obj_remove_state(s_check_btn, LV_STATE_DISABLED);
+    if (state == OTA_CHECKING) show_status("Checking...");
+    else {
+        const ota_update_info_t *pending = ota_get_pending();
+        if (pending) render_update_card(app, pending);
+        else if (state == OTA_IDLE) clear_result_zone();
     }
 }
 
@@ -323,32 +368,41 @@ static void on_check_clicked(lv_event_t *e)
     SettingsApp *app = (SettingsApp *)lv_event_get_user_data(e);
 
     if (!wifi_is_connected()) {
-        toast("No network connection");
+        show_network_status();
         return;
     }
 
     /* 这条是常驻的：查更新要几秒，墨水屏上没有转圈动画，
      * 必须留一行字告诉用户点下去了 —— toast 3 秒就没了，撑不到结果回来。 */
-    show_status("Checking for updates...");
+    show_status("Checking...");
     if (s_check_btn) lv_obj_add_state(s_check_btn, LV_STATE_DISABLED);
 
-    if (!ota_check_async(manifest_url_of(app), on_check_done, app)) {
+    if (!ota_check_async(manifest_url_of(app), on_check_done, (void *)s_generation)) {
         if (s_check_btn) lv_obj_clear_state(s_check_btn, LV_STATE_DISABLED);
+        show_status(ota_get_error()[0] ? ota_get_error() : "Cannot check for updates");
     }
 }
 
 static void on_update_page_delete(lv_event_t *e)
 {
-    (void)e;
+    if (lv_event_get_target(e) != s_screen) return;
+    ota_cancel_check_callback((void *)s_generation);
+    if (s_status_poll) { lv_timer_delete(s_status_poll); s_status_poll = NULL; }
+    s_screen = NULL;
     s_result_zone = NULL;
     s_check_btn   = NULL;
     close_sheet();
 }
 
-static lv_obj_t *build_update_page(struct SettingsApp *app)
+static lv_obj_t *build_update_page(void *handle, void *user_data)
 {
+    (void)user_data;
+    SettingsApp *app = handle;
     Page page = lv_page_create("Update", true,
                                page_navigator_navigate_back, &app->view->page_nav);
+    s_screen = page.screen;
+    ++s_generation;
+    if (!s_generation) ++s_generation;
     lv_obj_t *cont = page.container;
     lv_obj_set_flex_flow(cont, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(cont, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START,
@@ -361,24 +415,6 @@ static lv_obj_t *build_update_page(struct SettingsApp *app)
 
     lv_obj_t *cur_ver = lv_label_create(cont);
     lv_label_set_text(cur_ver, ota_running_version());
-
-    /* 自动更新：标题在上，开关在下。开关只管"开机后台查一次"，
-     * 查到了也不会自己刷 —— 刷机必须用户点确认。 */
-    lv_obj_t *auto_row = lv_obj_create(cont);
-    lv_obj_remove_style_all(auto_row);
-    lv_obj_set_width(auto_row, LV_PCT(100));
-    lv_obj_set_height(auto_row, LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(auto_row, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(auto_row, 8, 0);
-
-    lv_obj_t *auto_lbl = lv_label_create(auto_row);
-    lv_label_set_text(auto_lbl, "Auto Update");
-
-    lv_obj_t *auto_sw = lv_switch_create(auto_row);
-    ui_style_set_switch(auto_sw);
-    if (app->model->update.auto_check_enabled) lv_obj_add_state(auto_sw, LV_STATE_CHECKED);
-    lv_obj_add_event_cb(auto_sw, settings_controller_set_auto_update,
-                        LV_EVENT_VALUE_CHANGED, app);
 
     /* 查更新 —— 白底描边，不抢 Download & Install 的强调 */
     s_check_btn = lv_button_create(cont);
@@ -399,9 +435,12 @@ static lv_obj_t *build_update_page(struct SettingsApp *app)
     lv_obj_set_flex_flow(s_result_zone, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(s_result_zone, 8, 0);
 
-    /* 开机自动查到的结果直接摆出来，用户不用再点一次 */
+    /* Restore a manually discovered update or an installation in progress. */
     const ota_update_info_t *pending = ota_get_pending();
     if (pending) render_update_card(app, pending);
+    s_observed_state = (ota_state_t)-1;
+    s_status_poll = lv_timer_create(poll_update_state, 500, app);
+    if (s_status_poll) poll_update_state(s_status_poll);
 
     lv_obj_add_event_cb(page.screen, on_update_page_delete, LV_EVENT_DELETE, NULL);
     return page.screen;

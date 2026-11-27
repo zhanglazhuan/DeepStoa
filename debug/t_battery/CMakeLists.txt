@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.16)
+set(IDF_TARGET esp32s3)
+set(COMPONENTS main)
+set(EXTRA_COMPONENT_DIRS ${CMAKE_CURRENT_LIST_DIR}/../../drivers/aw9523)
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+project(deepstoa_t_battery)

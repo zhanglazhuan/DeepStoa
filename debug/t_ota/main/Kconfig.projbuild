@@ -1,0 +1,9 @@
+menu "GitHub Release OTA test"
+config T_OTA_MANIFEST_URL
+    string "Public GitHub Release manifest URL"
+    default "https://github.com/zhanglazhuan/DeepStoa/releases/download/ota-test-v0.0.2/manifest.json"
+config T_OTA_SELFTEST_SECONDS
+    int "First OTA boot stability test duration (seconds)"
+    range 5 120
+    default 15
+endmenu

@@ -1,0 +1,8 @@
+menu "DeepStoa Wi-Fi"
+config DEEPSTOA_WIFI_DIAGNOSTICS
+    bool "Ping gateway and www.baidu.com once after obtaining IP"
+    default n
+    help
+        Temporary network diagnostic. Logs DNS resolution, ICMP replies and loss.
+        Runs once per boot without changing Wi-Fi credentials or radio settings.
+endmenu

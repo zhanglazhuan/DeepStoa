@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "esp_log.h"
 #include <lvgl.h>
 #include "lv_ui_style_guide.h"
@@ -25,8 +26,8 @@ typedef enum {
 
 // --- 提前声明 ---
 static void view_decks_refresh_list(AnkiApp *app);
-static void view_decks_show_delete_dialog(AnkiApp *app, int deck_idx);
 static void view_decks_show_empty_prompt(AnkiApp *app, int deck_idx);
+static void start_deck_study(AnkiApp *app, int deck_idx);
 
 // ==========================================
 // Bottom Sheet 相关代码 (保持原样)
@@ -103,34 +104,19 @@ static void open_global_menu_sheet_event_cb(lv_event_t * e) {
 // ==========================================
 // 动作回调：跳转到表单页
 // ==========================================
-static void deck_add_root_cb(lv_event_t * e) {
-    AnkiApp *app = lv_event_get_user_data(e);
-    app->model->target_deck_idx = -1;
-    PAGE_NAVIGATE_TO(app, PAGE_DECK_FORM, (void*)(intptr_t)DECK_FORM_MODE_ADD_ROOT);
-}
 
 // ==========================================
 // More 弹窗内选项的具体动作回调
 // ==========================================
-static void more_edit_cb(lv_event_t * e) {
-    AnkiApp *app = lv_event_get_user_data(e);
-    int deck_idx = (int)(intptr_t)lv_obj_get_user_data(lv_event_get_current_target(e));
-    app->model->target_deck_idx = deck_idx;
-    PAGE_NAVIGATE_TO(app, PAGE_DECK_FORM, (void*)(intptr_t)DECK_FORM_MODE_EDIT);
-}
 
-static void more_add_sub_cb(lv_event_t * e) {
-    AnkiApp *app = lv_event_get_user_data(e);
-    int deck_idx = (int)(intptr_t)lv_obj_get_user_data(lv_event_get_current_target(e));
-    app->model->target_deck_idx = deck_idx;
-    PAGE_NAVIGATE_TO(app, PAGE_DECK_FORM, (void*)(intptr_t)DECK_FORM_MODE_ADD_SUB);
-}
 
-static void more_import_cb(lv_event_t * e) {
+
+static void more_study_cb(lv_event_t *e) {
     AnkiApp *app = lv_event_get_user_data(e);
-    int deck_idx = (int)(intptr_t)lv_obj_get_user_data(lv_event_get_current_target(e));
-    app->model->target_deck_idx = deck_idx;
-    PAGE_NAVIGATE_TO(app, PAGE_IMPORT, NULL);
+    lv_obj_t *button = lv_event_get_current_target(e);
+    int deck_idx = (int)(intptr_t)lv_obj_get_user_data(button);
+    lv_bottom_sheet_close(lv_obj_get_user_data(lv_obj_get_parent(button)));
+    start_deck_study(app, deck_idx);
 }
 
 static void more_stats_cb(lv_event_t * e) {
@@ -140,22 +126,6 @@ static void more_stats_cb(lv_event_t * e) {
     PAGE_NAVIGATE_TO(app, PAGE_STATS, NULL);
 }
 
-static void more_delete_cb(lv_event_t * e) {
-    AnkiApp *app = lv_event_get_user_data(e);
-    lv_obj_t *button = lv_event_get_current_target(e);
-    lv_obj_t *menu_content = lv_obj_get_parent(button);
-    lv_bottom_sheet_t *menu_sheet = lv_obj_get_user_data(menu_content);
-    int deck_idx = (int)(intptr_t)lv_obj_get_user_data(button);
-
-    if (!app || !app->model || deck_idx < 0 || deck_idx >= app->model->deck_count) {
-        ESP_LOGE(TAG, "Cannot delete invalid deck idx: %d", deck_idx);
-        return;
-    }
-
-    /* Close the action menu before presenting the destructive confirmation. */
-    lv_bottom_sheet_close(menu_sheet);
-    view_decks_show_delete_dialog(app, deck_idx);
-}
 
 // ==========================================
 // 点击 Deck 每一行的 More 弹出的 Bottom Sheet
@@ -183,34 +153,9 @@ static void deck_more_sheet_cb(lv_event_t * e) {
     lv_obj_set_style_pad_all(content, 0, LV_PART_MAIN);
     lv_obj_set_flex_flow(content, LV_FLEX_FLOW_COLUMN);
 
-    // 1. 将指针和数量声明提升到作用域外部
-    char** labels;
-    void (**callbacks)(lv_event_t *);
-    int option_count;
-
-    // 2. 提前定义好两种菜单的静态数组
-    static char* labels_normal[] = {"Edit name", "Import cards", "Add subdeck", "Statistics", "Remove Deck", "Cancel"};
-    static void (*callbacks_normal[])(lv_event_t *) = {
-        more_edit_cb, more_import_cb, more_add_sub_cb, more_stats_cb, more_delete_cb, NULL
-    };
-
-    static char* labels_deep[] = {"Edit name", "Import cards", "Statistics", "Remove Deck", "Cancel"};
-    static void (*callbacks_deep[])(lv_event_t *) = {
-        more_edit_cb, more_import_cb, more_stats_cb, more_delete_cb, NULL
-    };
-
-    // 3. 根据深度动态分配指针 (已修正写反的业务逻辑)
-    AnkiDeck *deck = &app->model->decks[deck_idx];
-    int depth = anki_model_get_deck_depth(app->model, deck->parent_id);
-    if (depth >= 3) {
-        labels = labels_deep;
-        callbacks = callbacks_deep;
-        option_count = sizeof(labels_deep) / sizeof(labels_deep[0]);
-    } else {
-        labels = labels_normal;
-        callbacks = callbacks_normal;
-        option_count = sizeof(labels_normal) / sizeof(labels_normal[0]);
-    }
+    char *labels[] = {"Study", "Statistics", "Cancel"};
+    void (*callbacks[])(lv_event_t *) = {more_study_cb, more_stats_cb, NULL};
+    int option_count = sizeof(labels) / sizeof(labels[0]);
 
     // 4. 生成列表
     for(int i = 0; i < option_count; i++) {
@@ -256,6 +201,22 @@ static void deck_row_click_cb(lv_event_t * e) {
         return;
     }
 
+    AnkiDeck *deck = &app->model->decks[deck_idx];
+    if (strstr(deck->sd_file_path, ".dir")) {
+        AnkiViewDecksCtx *ctx = app->view->page_nav.nav_ctx;
+        bool expand = !ctx->expanded[deck_idx];
+        // A root folder acts as an accordion: opening it closes every other root.
+        if (deck->parent_id == UINT32_MAX) memset(ctx->expanded, 0, sizeof(ctx->expanded));
+        ctx->expanded[deck_idx] = expand;
+        view_decks_refresh_list(app);
+        return;
+    }
+
+    start_deck_study(app, deck_idx);
+}
+
+static void start_deck_study(AnkiApp *app, int deck_idx) {
+    if (!app || !app->model || deck_idx < 0 || deck_idx >= app->model->deck_count) return;
     app->model->active_deck_idx = deck_idx;
     app->model->active_card_idx = 0;
     app->model->is_showing_answer = false;
@@ -286,103 +247,6 @@ static void deck_row_cancel_gesture_cb(lv_event_t * e) {
 // ==========================================
 // 删除底部弹窗逻辑
 // ==========================================
-static void delete_deck_confirm_cb(lv_event_t * e) {
-    lv_bottom_sheet_t * sheet = (lv_bottom_sheet_t *)lv_event_get_user_data(e);
-    AnkiApp *app = &g_anki_app;
-
-    if(sheet && app) {
-        int deck_idx = (int)(intptr_t)lv_obj_get_user_data(lv_event_get_current_target(e));
-
-        if (!anki_trash_recycle_deck(app->model, deck_idx)) {
-            lv_toast_show("Could not move deck to Recycle Bin", 2500);
-            return;
-        }
-        ESP_LOGI(TAG, "Moved deck idx %d to Recycle Bin", deck_idx);
-
-        lv_bottom_sheet_close(sheet);
-        lv_toast_show("Moved to Recycle Bin", 1800);
-        // 删除后局部刷新列表
-        lv_async_call((lv_async_cb_t)view_decks_refresh_list, app);
-    }
-}
-
-static void delete_deck_permanently_cb(lv_event_t * e) {
-    lv_bottom_sheet_t *sheet = (lv_bottom_sheet_t *)lv_event_get_user_data(e);
-    AnkiApp *app = &g_anki_app;
-    if (!sheet || !app) return;
-
-    int deck_idx = (int)(intptr_t)lv_obj_get_user_data(lv_event_get_current_target(e));
-    if (!anki_trash_delete_active_permanently(app->model, deck_idx)) {
-        lv_toast_show("Permanent deletion failed", 2500);
-        return;
-    }
-
-    lv_bottom_sheet_close(sheet);
-    lv_toast_show("Permanently deleted", 1800);
-    lv_async_call((lv_async_cb_t)view_decks_refresh_list, app);
-}
-
-static void view_decks_show_delete_dialog(AnkiApp *app, int deck_idx) {
-    lv_bottom_sheet_t * sheet = lv_bottom_sheet_create(NULL);
-    if (!sheet) return;
-    lv_bottom_sheet_add_header(sheet, "Remove Deck");
-
-    lv_obj_t * content = lv_bottom_sheet_get_content(sheet);
-    lv_obj_set_flex_flow(content, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(content, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
-    lv_obj_set_style_pad_gap(content, 24, 0);
-
-    // 提示文案：与之前 msgbox 一致
-    AnkiDeck *deck = &app->model->decks[deck_idx];
-    char msg_buf[192];
-    snprintf(msg_buf, sizeof(msg_buf),
-             "Remove '%s'? Recycle Bin keeps the card file and study history for 30 days.",
-             deck->name);
-
-    lv_obj_t * msg = lv_label_create(content);
-    lv_label_set_text(msg, msg_buf);
-    lv_label_set_long_mode(msg, LV_LABEL_LONG_WRAP);
-    lv_obj_set_width(msg, LV_PCT(100));
-
-    // Destructive choices are stacked so their meaning remains readable.
-    lv_obj_t *btn_row = lv_obj_create(content);
-    lv_obj_remove_style_all(btn_row);
-    lv_obj_set_width(btn_row, LV_PCT(100));
-    lv_obj_set_height(btn_row, LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(btn_row, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(btn_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_gap(btn_row, 10, 0);
-
-    // Move to Recycle Bin (recommended)
-    lv_obj_t *btn_del = lv_button_create(btn_row);
-    lv_obj_set_size(btn_del, LV_PCT(100), 48);
-    lv_obj_add_event_cb(btn_del, delete_deck_confirm_cb, LV_EVENT_CLICKED, sheet);
-    lv_obj_t *lbl_del = lv_label_create(btn_del);
-    lv_label_set_text(lbl_del, "Move to Recycle Bin");
-    lv_obj_center(lbl_del);
-    ui_style_set_btn_primary(btn_del);
-    lv_obj_set_user_data(btn_del, (void *)(intptr_t)deck_idx);
-
-    lv_obj_t *btn_permanent = lv_button_create(btn_row);
-    lv_obj_set_size(btn_permanent, LV_PCT(100), 48);
-    lv_obj_add_event_cb(btn_permanent, delete_deck_permanently_cb,
-                        LV_EVENT_CLICKED, sheet);
-    lv_obj_t *lbl_permanent = lv_label_create(btn_permanent);
-    lv_label_set_text(lbl_permanent, "Delete Permanently");
-    lv_obj_center(lbl_permanent);
-    ui_style_set_btn_secondary(btn_permanent);
-    lv_obj_set_user_data(btn_permanent, (void *)(intptr_t)deck_idx);
-
-    lv_obj_t *btn_cancel = lv_button_create(btn_row);
-    lv_obj_set_size(btn_cancel, LV_PCT(100), 48);
-    lv_obj_add_event_cb(btn_cancel, close_sheet_wrapper_cb, LV_EVENT_CLICKED, sheet);
-    lv_obj_t *lbl_cancel = lv_label_create(btn_cancel);
-    lv_label_set_text(lbl_cancel, "Cancel");
-    lv_obj_center(lbl_cancel);
-    ui_style_set_btn_secondary(btn_cancel);
-}
-
-// ==========================================
 // 空牌组提示底部弹窗（卡片为 0，无法进入学习）
 // ==========================================
 static void view_decks_show_empty_prompt(AnkiApp *app, int deck_idx) {
@@ -397,7 +261,7 @@ static void view_decks_show_empty_prompt(AnkiApp *app, int deck_idx) {
 
     AnkiDeck *deck = &app->model->decks[deck_idx];
     char msg_buf[128];
-    snprintf(msg_buf, sizeof(msg_buf), "Deck '%s' has no cards yet.\nAdd some cards before studying.", deck->name);
+    snprintf(msg_buf, sizeof(msg_buf), "Deck '%s' has no cards yet.\nAdd TXT cards to its SD folder.", deck->name);
 
     lv_obj_t * msg = lv_label_create(content);
     lv_label_set_text(msg, msg_buf);
@@ -451,21 +315,24 @@ static lv_obj_t * view_create_deck_row(lv_obj_t *parent, AnkiDeck *deck, int dec
 
     // 1. 图标 
     lv_obj_t * icon = lv_label_create(row);
-    lv_label_set_text(icon, deck->parent_id == -1 ? LV_SYMBOL_DIRECTORY : LV_SYMBOL_FILE);
+    AnkiViewDecksCtx *ctx = app->view->page_nav.nav_ctx;
+    lv_label_set_text(icon, strstr(deck->sd_file_path, ".dir") ?
+                      (ctx->expanded[deck_idx] ? LV_SYMBOL_DOWN : LV_SYMBOL_RIGHT) : LV_SYMBOL_FILE);
 
     // 2. 标题 
     lv_obj_t * label = lv_label_create(row);
+    lv_obj_set_style_text_font(label, LV_FONT_NORMAL, 0);
     lv_obj_set_width(label, 0);
     lv_obj_set_flex_grow(label, 1); 
     lv_label_set_long_mode(label, LV_LABEL_LONG_CLIP); 
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
     lv_label_set_text(label, deck->name); // 请确保此时 Model 里的 name 是没有任何空格前缀的纯净字符串
     
-    // 卡片数量信息：x/y (包含所有子牌组的聚合统计)
+    // Studied / total, including descendants. Due cards remain studied.
     char cards_info[16];
-    uint32_t unlearned = (uint32_t)deck->new_cards_count +
-                         deck->due_cards_count;
-    snprintf(cards_info, sizeof(cards_info), "%u/%u", (unsigned)unlearned,
+    uint32_t studied = deck->total_cards_count >= deck->new_cards_count ?
+                       deck->total_cards_count - deck->new_cards_count : 0;
+    snprintf(cards_info, sizeof(cards_info), "%u/%u", (unsigned)studied,
              (unsigned)deck->total_cards_count);
     lv_obj_t * cards_label = lv_label_create(row);
     lv_label_set_text(cards_label, cards_info);
@@ -499,9 +366,26 @@ static void view_decks_refresh_list(AnkiApp *app) {
                 "if the problem remains, reset Anki data.");
             return;
         }
-        for (int i = 0; i < app->model->deck_count; i++) {
-            AnkiDeck *deck = &app->model->decks[i];
-            view_create_deck_row(ctx->deck_list_cont, deck, i, app);
+        if (!app->model->deck_count) {
+            lv_obj_t *empty = lv_label_create(ctx->deck_list_cont);
+            lv_label_set_text(empty, "Add deck folders and TXT cards to\n/sdcard/.deepstoa/anki");
+            lv_obj_set_width(empty, LV_PCT(100));
+        }
+        int stack[ANKI_MAX_DECK_CAPACITY], pending = 0;
+        bool shown[ANKI_MAX_DECK_CAPACITY] = {0};
+        for (int i = app->model->deck_count - 1; i >= 0; --i)
+            if (app->model->decks[i].parent_id == UINT32_MAX) stack[pending++] = i;
+        while (pending) {
+            int index = stack[--pending];
+            if (shown[index]) continue;
+            shown[index] = true;
+            AnkiDeck *deck = &app->model->decks[index];
+            ESP_LOGI(TAG, "Visible deck: id=%lu name=%s", (unsigned long)deck->deck_id, deck->name);
+            view_create_deck_row(ctx->deck_list_cont, deck, index, app);
+            if (!ctx->expanded[index]) continue;
+            for (int i = app->model->deck_count - 1; i >= 0; --i)
+                if (!shown[i] && app->model->decks[i].parent_id == deck->deck_id &&
+                    pending < ANKI_MAX_DECK_CAPACITY) stack[pending++] = i;
         }
     }
 }
@@ -556,25 +440,7 @@ static lv_obj_t* build_decks_page(AnkiApp* app, void* user_data) {
     view_decks_refresh_list(app);
 
     // 3. 悬浮的 Add Root Deck 按钮
-    lv_obj_t * add_btn = lv_button_create(page.container);
-    ui_style_set_btn_primary(add_btn);
-    lv_obj_set_size(add_btn, 80, 80);
-    lv_obj_set_ext_click_area(add_btn, 10);
-    lv_obj_add_flag(add_btn, LV_OBJ_FLAG_IGNORE_LAYOUT | LV_OBJ_FLAG_FLOATING);
-    lv_obj_align(add_btn, LV_ALIGN_BOTTOM_RIGHT, -30, -30);
-    lv_obj_set_style_radius(add_btn, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_shadow_width(add_btn, 0, LV_PART_MAIN);
-
-    lv_obj_t * add_lbl = lv_label_create(add_btn);
-    lv_label_set_text(add_lbl, LV_SYMBOL_PLUS);
-    lv_obj_set_style_text_font(add_lbl, LV_FONT_NORMAL, 0); 
-    lv_obj_set_style_text_color(add_lbl, lv_color_white(), 0); 
-    lv_obj_center(add_lbl);
-    
-    lv_obj_add_event_cb(add_btn, deck_add_root_cb, LV_EVENT_CLICKED, app);
-    if (app->model->storage_fault) {
-        lv_obj_add_flag(add_btn, LV_OBJ_FLAG_HIDDEN);
-    }
+    // Decks are discovered exclusively from SD folders.
 
     return page.screen;
 }

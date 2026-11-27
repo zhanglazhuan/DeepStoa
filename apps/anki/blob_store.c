@@ -1,3 +1,4 @@
+#include "app_storage.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,13 +29,13 @@ typedef struct {
 static size_t blob_size(const char *key)
 {
     struct fdb_blob blob;
-    fdb_kv_get_blob(&g_kvdb, key, fdb_blob_make(&blob, NULL, 0));
+    app_storage_get_blob("anki", key, fdb_blob_make(&blob, NULL, 0));
     return blob.saved.len;
 }
 
 static bool delete_key(const char *key)
 {
-    fdb_err_t err = fdb_kv_del(&g_kvdb, key);
+    fdb_err_t err = app_storage_del("anki", key);
     return err == FDB_NO_ERR || err == FDB_KV_NAME_ERR;
 }
 
@@ -56,7 +57,7 @@ static bool read_manifest(const char *prefix, size_t item_size,
     if (!*exists) return true;
     if (len != sizeof(*manifest)) return false;
     struct fdb_blob blob;
-    if (fdb_kv_get_blob(&g_kvdb, key,
+    if (app_storage_get_blob("anki", key,
                         fdb_blob_make(&blob, manifest, len)) != len) return false;
     return manifest->magic == BLOB_MAGIC &&
            manifest->version == BLOB_VERSION &&
@@ -107,7 +108,7 @@ bool anki_blob_load(const char *legacy_key, const char *prefix,
         if (len == 0) return true;
         if (len % item_size || len > (size_t)capacity * item_size) return false;
         struct fdb_blob blob;
-        if (fdb_kv_get_blob(&g_kvdb, legacy_key,
+        if (app_storage_get_blob("anki", legacy_key,
                             fdb_blob_make(&blob, items, len)) != len) return false;
         *count = (uint16_t)(len / item_size);
         return true;
@@ -124,7 +125,7 @@ bool anki_blob_load(const char *legacy_key, const char *prefix,
         make_key(key, sizeof(key), prefix, manifest.slot, i);
         struct fdb_blob blob;
         if (blob_size(key) != len ||
-            fdb_kv_get_blob(&g_kvdb, key,
+            app_storage_get_blob("anki", key,
                 fdb_blob_make(&blob, (uint8_t *)items + start * item_size,
                               len)) != len) {
             ESP_LOGE(TAG, "missing index part %s", key);
@@ -158,7 +159,7 @@ bool anki_blob_save(const char *legacy_key, const char *prefix,
         char key[32];
         make_key(key, sizeof(key), prefix, (int)slot, i);
         struct fdb_blob blob;
-        if (fdb_kv_set_blob(&g_kvdb, key,
+        if (app_storage_set_blob("anki", key,
                 fdb_blob_make(&blob, (const uint8_t *)items + start * item_size,
                               entries * item_size)) != FDB_NO_ERR) return false;
     }
@@ -172,7 +173,7 @@ bool anki_blob_save(const char *legacy_key, const char *prefix,
     char key[32];
     make_key(key, sizeof(key), prefix, -1, 0);
     struct fdb_blob blob;
-    if (fdb_kv_set_blob(&g_kvdb, key,
+    if (app_storage_set_blob("anki", key,
                         fdb_blob_make(&blob, &next, sizeof(next))) != FDB_NO_ERR) {
         return false;
     }

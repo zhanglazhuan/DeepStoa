@@ -12,6 +12,7 @@
 #include "esp_codec_dev.h"
 #include "esp_codec_dev_defaults.h"
 #include "esp_log.h"
+#include "esp_heap_caps.h"
 
 static i2s_chan_handle_t tx, rx;
 static esp_codec_dev_handle_t input, output;
@@ -21,6 +22,13 @@ static const audio_codec_gpio_if_t *gpio;
 static const audio_codec_if_t *dac, *adc;
 static atomic_bool opened;
 static bool capturing;
+static atomic_uint rx_overflows;
+
+static bool rx_overflow_cb(i2s_chan_handle_t handle, i2s_event_data_t *event, void *ctx)
+{
+    atomic_fetch_add(&rx_overflows, 1);
+    return false;
+}
 
 void board_audio_set_amplifier(bool enabled)
 {
@@ -70,6 +78,9 @@ esp_err_t board_audio_open(bool capture, unsigned rate, unsigned channels)
     bool expected = false;
     if (!atomic_compare_exchange_strong(&opened, &expected, true)) return ESP_ERR_INVALID_STATE;
     esp_err_t err = ESP_OK;
+    ESP_LOGI("board_audio", "DMA heap: free=%u, largest=%u",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
     board_audio_set_amplifier(false);
     // The display startup enables GPIO17 before creating the shared I2C bus.
     // Keep this rail on even when audio closes, so other I2C devices work.
@@ -79,8 +90,11 @@ esp_err_t board_audio_open(bool capture, unsigned rate, unsigned channels)
     if (capture) CHECK(i2c_master_probe(bus, 0x40, 100));
     i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
     chan.auto_clear = true;
+    // Full-duplex channels share this configuration. At 16 kHz, six RX
+    // buffers of 256 four-channel frames cover 96 ms without reserving
+    // another 24 KiB of internal DMA memory for the RX/TX pair.
     chan.dma_desc_num = 6;
-    chan.dma_frame_num = 240;
+    chan.dma_frame_num = capture ? 256 : 240;
     CHECK(i2s_new_channel(&chan, &tx, capture ? &rx : NULL));
     i2s_std_config_t std = {
         .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(rate),
@@ -97,6 +111,10 @@ esp_err_t board_audio_open(bool capture, unsigned rate, unsigned channels)
     };
     CHECK(i2s_channel_init_std_mode(tx, &std));
     if (capture) CHECK(i2s_channel_init_tdm_mode(rx, &tdm));
+    if (capture) {
+        i2s_event_callbacks_t callbacks = {.on_recv_q_ovf = rx_overflow_cb};
+        CHECK(i2s_channel_register_event_callback(rx, &callbacks, NULL));
+    }
     CHECK(i2s_channel_enable(tx));
     if (capture) CHECK(i2s_channel_enable(rx));
 
@@ -133,7 +151,8 @@ esp_err_t board_audio_open(bool capture, unsigned rate, unsigned channels)
         CHECK(esp_codec_dev_open(input, &format));
         // Gain masks use physical ADC numbering, NOT serial TDM slot numbering.
         CHECK(esp_codec_dev_set_in_channel_gain(input, 0x03, 24.0f));
-        CHECK(esp_codec_dev_set_in_channel_gain(input, 0x0c, 0.0f));
+        CHECK(esp_codec_dev_set_in_channel_gain(input, 0x04, 24.0f));
+        CHECK(esp_codec_dev_set_in_channel_gain(input, 0x08, 0.0f));
     }
     esp_codec_dev_sample_info_t format = {.bits_per_sample = 16, .channel = channels, .sample_rate = rate};
     CHECK(esp_codec_dev_open(output, &format));
@@ -144,6 +163,9 @@ esp_err_t board_audio_open(bool capture, unsigned rate, unsigned channels)
     capturing = capture;
     return ESP_OK;
 fail:
+    ESP_LOGE("board_audio", "DMA heap after failure: free=%u, largest=%u",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
     ESP_LOGE("board_audio", "Codec initialization failed: %s", esp_err_to_name(err));
     board_audio_close();
     return err;
@@ -153,12 +175,33 @@ esp_err_t board_audio_read(int16_t *raw, size_t frames)
 {
     if (!opened || !capturing) return ESP_ERR_INVALID_STATE;
     if (!raw || !frames || frames > 4096) return ESP_ERR_INVALID_ARG;
-    return esp_codec_dev_read(input, raw, frames * 4 * sizeof(int16_t)) == 0 ? ESP_OK : ESP_FAIL;
+    size_t bytes = 0;
+    size_t wanted = frames * 4 * sizeof(int16_t);
+    esp_err_t err = i2s_channel_read(rx, raw, wanted, &bytes, 2000);
+    if (err != ESP_OK) return err;
+    return bytes == wanted ? ESP_OK : ESP_ERR_INVALID_SIZE;
 }
+
+esp_err_t board_audio_reset_capture(void)
+{
+    if (!opened || !capturing) return ESP_ERR_INVALID_STATE;
+    int16_t discard[256 * 4];
+    // Bounded draining with zero timeout; only drops initialization backlog.
+    for (int i = 0; i < 24; ++i) {
+        size_t bytes = 0;
+        esp_err_t err = i2s_channel_read(rx, discard, sizeof(discard), &bytes, 0);
+        if (err == ESP_ERR_TIMEOUT || bytes == 0) break;
+        if (err != ESP_OK) return err;
+    }
+    atomic_store(&rx_overflows, 0);
+    return ESP_OK;
+}
+
+uint32_t board_audio_rx_overflows(void) { return atomic_load(&rx_overflows); }
 
 esp_err_t board_audio_write(int16_t *pcm, size_t samples)
 {
-    if (!opened || capturing) return ESP_ERR_INVALID_STATE;
+    if (!opened) return ESP_ERR_INVALID_STATE;
     if (!pcm || !samples || samples > 8192) return ESP_ERR_INVALID_ARG;
     return esp_codec_dev_write(output, pcm, samples * sizeof(int16_t)) == 0 ? ESP_OK : ESP_FAIL;
 }
@@ -169,11 +212,10 @@ esp_err_t board_audio_volume(unsigned volume)
     return esp_codec_dev_set_out_vol(output, volume > 100 ? 100 : volume) == 0 ? ESP_OK : ESP_FAIL;
 }
 
-void board_audio_to_mmr(const int16_t *raw, int16_t *mmr, size_t frames)
+void board_audio_to_mr(const int16_t *raw, int16_t *mr, size_t frames)
 {
     for (size_t i = 0; i < frames; ++i) {
-        mmr[i * 3] = raw[i * 4];
-        mmr[i * 3 + 1] = raw[i * 4 + 2];
-        mmr[i * 3 + 2] = raw[i * 4 + 1];
+        mr[i * 2] = raw[i * 4];
+        mr[i * 2 + 1] = raw[i * 4 + 1];
     }
 }

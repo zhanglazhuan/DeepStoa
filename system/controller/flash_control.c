@@ -1,3 +1,4 @@
+#include "app_storage.h"
 // system/controller/flash_control.c
 // FlashDB KV databases — FAL mode on partitions "fdb_sys" / "fdb_user"
 
@@ -133,6 +134,11 @@ const char *flash_sys_device_id(void)
 
 void flash_control_factory_reset(void)
 {
+    // Clear the SD-backed replacement for app FlashDB values as well.
+    if (!app_storage_reset_state()) {
+        ESP_LOGE(TAG, "Could not clear SD app state; factory reset cancelled");
+        return;
+    }
     ESP_LOGW(TAG, "Factory reset: erasing user partition (sys preserved)");
 
     /* 先关掉两个库，避免擦除过程中还有人在读写 */

@@ -9,8 +9,12 @@
 esp_err_t board_audio_open(bool capture, unsigned rate, unsigned channels);
 void board_audio_close(void);
 esp_err_t board_audio_read(int16_t *raw, size_t frames);
+// Call before capture workers start, after allocating AFE/buffers. Drops startup
+// backlog and resets overflow diagnostics. No concurrent read is allowed.
+esp_err_t board_audio_reset_capture(void);
+uint32_t board_audio_rx_overflows(void);
 esp_err_t board_audio_write(int16_t *pcm, size_t samples);
 esp_err_t board_audio_volume(unsigned volume);
 void board_audio_set_amplifier(bool enabled);
-// ES7210 serial order: MIC1, MIC3 (reference), MIC2, MIC4 (unused).
-void board_audio_to_mmr(const int16_t *raw, int16_t *mmr, size_t frames);
+// Verified AEC input: MIC1 + analog playback reference MIC3 (slot0, slot1).
+void board_audio_to_mr(const int16_t *raw, int16_t *mr, size_t frames);

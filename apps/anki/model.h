@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-#define ANKI_MAX_DECK_DEPTH 3
+#define ANKI_MAX_DECK_DEPTH ANKI_MAX_DECK_CAPACITY
 #define ANKI_MAX_DECK_CAPACITY 99
 #define ANKI_MAX_CARDS_PER_DECK 9999
 #define ANKI_INITIAL_QUEUE_CAPACITY 50

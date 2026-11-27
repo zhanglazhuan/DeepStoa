@@ -82,6 +82,11 @@ static uint8_t *s_tx_bounce;
 static spi_device_handle_t spi_dev;
 static int s_dc_level = -1;
 
+/* Additive error reporting for the display transaction adapter. */
+static int s_transaction_error;
+void epd_transaction_begin(void) { s_transaction_error = 0; }
+int epd_transaction_error(void) { return s_transaction_error; }
+
 // ─── GPIO / Delay helpers ──────────────────────────────────────────────
 
 static void delay_xms(unsigned int xms)
@@ -100,6 +105,7 @@ static void spi_write_byte(uint8_t data)
     };
     esp_err_t err = spi_device_transmit(spi_dev, &t);
     if (err != ESP_OK) {
+        if (!s_transaction_error) s_transaction_error = err;
         ESP_LOGE(TAG, "SPI byte 0x%02x failed: %s", data, esp_err_to_name(err));
     }
 }
@@ -149,6 +155,7 @@ static void spi_write_bytes(const uint8_t *data, uint32_t len)
          * 白白多花了一轮才定位。限流打印，避免一帧 12 笔全失败时刷爆串口。 */
         esp_err_t err = spi_device_transmit(spi_dev, &t);
         if (err != ESP_OK) {
+            if (!s_transaction_error) s_transaction_error = err;
             static uint32_t s_err_count;
             if ((s_err_count++ % 64) == 0) {
                 ESP_LOGE(TAG, "spi tx failed: %s (len=%u off=%u flags=0x%x, %u errors so far)",
@@ -314,6 +321,7 @@ bool epd_wait_ready(void)
 
     while (epd_is_busy()) {
         if (waited_ms >= EPD_BUSY_TIMEOUT_MS) {
+            if (!s_transaction_error) s_transaction_error = ESP_ERR_TIMEOUT;
             ESP_LOGE(TAG, "BUSY timeout after %d ms", waited_ms);
             return false;
         }
@@ -597,8 +605,11 @@ void EPD_HW_Init_180(void)
 // ═══════════════════════════════════════════════════════════════════════════
 
 // Full screen update
+static void EPD_Restore_Full_Window(void);
+
 void EPD_WhiteScreen_ALL(const unsigned char *datas)
 {
+    EPD_Restore_Full_Window();
     epd_write_cmd(0x24); // write RAM for black(0)/white (1)
     epd_write_data_pkg(datas, EPD_ARRAY);
     EPD_Update();
@@ -607,6 +618,7 @@ void EPD_WhiteScreen_ALL(const unsigned char *datas)
 // Fast update display
 void EPD_WhiteScreen_ALL_Fast(const unsigned char *datas)
 {
+    EPD_Restore_Full_Window();
     // 0x26 (the "old" plane) is a constant 0xff. Send it from one reusable
     // block instead of allocating a second EPD_ARRAY-sized buffer.
     static uint8_t white_chunk[4096];

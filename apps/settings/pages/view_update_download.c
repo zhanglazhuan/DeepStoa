@@ -1,5 +1,6 @@
 // view_update_download: one navigable page.
 #include <stdio.h>
+#include <string.h>
 #include <lvgl.h>
 #include "lv_bottom_sheet.h"
 #include "lv_epd_region.h"
@@ -29,6 +30,8 @@ static lv_timer_t        *s_poll          = NULL;
 static int                s_shown_pct     = -1;
 
 static ota_update_info_t  s_target;
+static lv_obj_t *s_screen;
+static void poll_progress(lv_timer_t *timer);
 
 static void toast(const char *msg) { lv_toast_show(msg, 3000); }
 
@@ -42,8 +45,7 @@ static void close_sheet(void)
 
 static void on_sheet_deleted(lv_event_t *e)
 {
-    (void)e;
-    s_sheet = NULL;
+    if (s_sheet == lv_event_get_user_data(e)) s_sheet = NULL;
 }
 
 static lv_obj_t *open_sheet(const char *title)
@@ -52,7 +54,7 @@ static lv_obj_t *open_sheet(const char *title)
     s_sheet = lv_bottom_sheet_create(lv_screen_active());
     if (!s_sheet) return NULL;
 
-    lv_obj_add_event_cb(s_sheet->overlay, on_sheet_deleted, LV_EVENT_DELETE, NULL);
+    lv_obj_add_event_cb(s_sheet->overlay, on_sheet_deleted, LV_EVENT_DELETE, s_sheet);
     lv_bottom_sheet_add_header(s_sheet, title);
 
     lv_obj_t *content = lv_bottom_sheet_get_content(s_sheet);
@@ -73,8 +75,7 @@ static void on_restart_later(lv_event_t *e)
 {
     SettingsApp *app = (SettingsApp *)lv_event_get_user_data(e);
     close_sheet();
-    /* 新固件已经写进备用分区了，pending 这条更新的使命到此结束 */
-    ota_clear_pending();
+    /* Keep the verified target so Update can offer Restart when reopened. */
     page_navigator_navigate_pop(&app->view->page_nav, app);
     toast("Restart later to finish updating");
 }
@@ -112,12 +113,17 @@ static void show_restart_sheet(SettingsApp *app)
 
 static void on_retry_clicked(lv_event_t *e)
 {
-    (void)e;
-    if (s_action_zone && lv_obj_is_valid(s_action_zone)) lv_obj_clean(s_action_zone);
+    SettingsApp *app = lv_event_get_user_data(e);
+    if (!ota_install_async(&s_target)) { toast(ota_get_error()); return; }
+    // The Retry button is the current event target; hide it until the timer
+    // rebuilds the actions instead of deleting it during its own callback.
+    if (s_action_zone && lv_obj_is_valid(s_action_zone)) lv_obj_add_flag(s_action_zone, LV_OBJ_FLAG_HIDDEN);
     s_shown_pct = -1;
     if (s_bar) lv_bar_set_value(s_bar, 0, LV_ANIM_OFF);
+    if (s_pct_label) lv_label_set_text(s_pct_label, "0%");
     if (s_hint_label) lv_label_set_text(s_hint_label, "Downloading...");
-    if (!ota_install_async(&s_target)) toast(ota_get_error());
+    epd_region_begin_focus(s_screen, s_progress_zone);
+    if (!s_poll) s_poll = lv_timer_create(poll_progress, 1000, app);
 }
 
 static void on_back_clicked(lv_event_t *e)
@@ -130,6 +136,7 @@ static void show_failure_actions(SettingsApp *app)
 {
     if (!s_action_zone || !lv_obj_is_valid(s_action_zone)) return;
     lv_obj_clean(s_action_zone);
+    lv_obj_remove_flag(s_action_zone, LV_OBJ_FLAG_HIDDEN);
 
     lv_obj_t *retry = lv_button_create(s_action_zone);
     ui_style_set_btn_primary(retry);
@@ -152,6 +159,7 @@ static void show_ready_actions(SettingsApp *app)
 {
     if (!s_action_zone || !lv_obj_is_valid(s_action_zone)) return;
     lv_obj_clean(s_action_zone);
+    lv_obj_remove_flag(s_action_zone, LV_OBJ_FLAG_HIDDEN);
 
     lv_obj_t *now = lv_button_create(s_action_zone);
     ui_style_set_btn_primary(now);
@@ -176,12 +184,17 @@ static void poll_progress(lv_timer_t *t)
     if (!s_bar || !lv_obj_is_valid(s_bar)) return;
 
     switch (ota_get_state()) {
-    case OTA_DOWNLOADING: {
+    case OTA_DOWNLOADING:
+    case OTA_VERIFYING: {
         int pct = ota_get_progress();
-        if (pct == s_shown_pct) return;          /* 没变就不刷，省一次局部刷新 */
+        const char *hint = ota_get_state() == OTA_VERIFYING ? "Verifying update..." : "Downloading...";
+        bool hint_changed = strcmp(lv_label_get_text(s_hint_label), hint) != 0;
+        if (hint_changed) lv_label_set_text(s_hint_label, hint);
+        if (pct == s_shown_pct && !hint_changed) return;
         s_shown_pct = pct;
         lv_bar_set_value(s_bar, pct, LV_ANIM_OFF);
         lv_label_set_text_fmt(s_pct_label, "%d%%", pct);
+        epd_region_flush_obj(s_progress_zone);
         break;
     }
     case OTA_READY:
@@ -209,7 +222,8 @@ static void poll_progress(lv_timer_t *t)
 
 static void on_download_page_delete(lv_event_t *e)
 {
-    (void)e;
+    if (lv_event_get_target(e) != s_screen) return;
+    s_screen = NULL;
     if (s_poll) { lv_timer_del(s_poll); s_poll = NULL; }
     epd_region_end();
     s_progress_zone = NULL;
@@ -220,11 +234,15 @@ static void on_download_page_delete(lv_event_t *e)
     close_sheet();
 }
 
-static lv_obj_t *build_download_page(struct SettingsApp *app, void *user_data)
+static lv_obj_t *build_download_page(void *handle, void *user_data)
 {
-    s_target = *(const ota_update_info_t *)user_data;
+    SettingsApp *app = handle;
+    const ota_update_info_t *target = user_data ? user_data : ota_get_pending();
+    if (!target) return NULL;
+    s_target = *target;
     /* 刷机中不给返回按钮 —— 误触返回不会中断后台任务，但会让用户以为取消了 */
     Page page = lv_page_create("Updating", false, NULL, NULL);
+    s_screen = page.screen;
     lv_obj_t *cont = page.container;
     lv_obj_set_flex_flow(cont, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_all(cont, 24, 0);
@@ -256,12 +274,18 @@ static lv_obj_t *build_download_page(struct SettingsApp *app, void *user_data)
     lv_obj_set_size(s_bar, LV_PCT(90), 16);
     lv_bar_set_range(s_bar, 0, 100);
     lv_bar_set_value(s_bar, 0, LV_ANIM_OFF);
+    lv_obj_set_style_bg_opa(s_bar, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s_bar, lv_color_white(), LV_PART_MAIN);
+    lv_obj_set_style_border_width(s_bar, 1, LV_PART_MAIN);
+    lv_obj_set_style_border_color(s_bar, lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(s_bar, LV_OPA_COVER, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(s_bar, lv_color_black(), LV_PART_INDICATOR);
 
     s_pct_label = lv_label_create(s_progress_zone);
     lv_label_set_text(s_pct_label, "0%");
     lv_obj_set_style_text_font(s_pct_label, LV_FONT_SMALL, 0);
 
-    s_hint_label = lv_label_create(cont);
+    s_hint_label = lv_label_create(s_progress_zone);
     lv_label_set_text(s_hint_label, "Downloading...");
     lv_label_set_long_mode(s_hint_label, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(s_hint_label, LV_PCT(100));

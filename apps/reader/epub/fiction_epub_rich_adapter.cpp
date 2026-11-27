@@ -1,3 +1,4 @@
+#include "app_storage.h"
 #include "fiction_epub_rich_adapter.h"
 
 #include <algorithm>
@@ -75,7 +76,7 @@ uint32_t path_hash(const char *path)
 
 void progress_path(const char *epub_path, char *out, size_t out_len)
 {
-    std::snprintf(out, out_len, "/sdcard/bookmarks/epub_progress/%08lx.state",
+    std::snprintf(out, out_len, "/sdcard/.deepstoa/reader/epub_progress/%08lx.state",
                   static_cast<unsigned long>(path_hash(epub_path)));
 }
 
@@ -84,6 +85,13 @@ void load_progress()
     char path[128];
     progress_path(g_state.path.c_str(), path, sizeof(path));
     FILE *file = std::fopen(path, "r");
+    const std::string prefix = "/sdcard/.deepstoa/reader/books/";
+    if (!file && g_state.path.compare(0, prefix.size(), prefix) == 0) {
+        const std::string old_book = "/sdcard/books/" + g_state.path.substr(prefix.size());
+        std::snprintf(path, sizeof(path), "/sdcard/bookmarks/epub_progress/%08lx.state",
+                      static_cast<unsigned long>(path_hash(old_book.c_str())));
+        file = std::fopen(path, "r"); // read-only legacy progress
+    }
     if (!file) return;
 
     unsigned section = 0;
@@ -98,8 +106,8 @@ void load_progress()
 void save_progress()
 {
     if (g_state.path.empty()) return;
-    (void)::mkdir("/sdcard/bookmarks", 0775);
-    (void)::mkdir("/sdcard/bookmarks/epub_progress", 0775);
+    (void)::mkdir("/sdcard/.deepstoa/reader", 0775);
+    (void)::mkdir("/sdcard/.deepstoa/reader/epub_progress", 0775);
 
     char path[128];
     char temp_path[136];
@@ -111,7 +119,7 @@ void save_progress()
     std::fprintf(file, "%u %u\n", static_cast<unsigned>(g_state.current_section),
                  static_cast<unsigned>(g_state.current_page));
     if (std::fclose(file) == 0) {
-        (void)::rename(temp_path, path);
+        (void)app_storage_replace_file(temp_path, path);
     } else {
         (void)::unlink(temp_path);
     }

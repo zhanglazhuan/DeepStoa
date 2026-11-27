@@ -1,3 +1,4 @@
+#include "app_storage.h"
 #include "esp_log.h"
 #include "storage.h"
 #include "trash.h"
@@ -132,7 +133,7 @@ static bool scan_card_ids(AnkiModel *model, bool migrate_legacy,
                 char key[32];
                 snprintf(key, sizeof(key), "anki_cards_%u", (unsigned)deck_id);
                 struct fdb_blob blob;
-                if (fdb_kv_set_blob(&g_kvdb, key,
+                if (app_storage_set_blob("anki", key,
                                     fdb_blob_make(&blob, cards,
                                                   count * sizeof(*cards))) != FDB_NO_ERR) {
                     free(cards);
@@ -172,7 +173,7 @@ static bool delete_existing_schedule_states(void)
             char payload_key[32];
             snprintf(payload_key, sizeof(payload_key), "anki_payload_%u",
                      (unsigned)cards[c].card_id);
-            fdb_kv_del(&g_kvdb, payload_key);
+            app_storage_del("anki", payload_key);
         }
         free(cards);
         if (!anki_index_delete(decks[i].deck_id)) {
@@ -181,12 +182,12 @@ static bool delete_existing_schedule_states(void)
         }
     }
     free(decks);
-    fdb_kv_del(&g_kvdb, "anki_daily_v1");
-    fdb_kv_del(&g_kvdb, "anki_rlog_meta");
+    app_storage_del("anki", "anki_daily_v1");
+    app_storage_del("anki", "anki_rlog_meta");
     for (unsigned i = 0; i < ANKI_REVIEW_LOG_CHUNKS; i++) {
         char key[24];
         snprintf(key, sizeof(key), "anki_rlog_%u", i);
-        fdb_kv_del(&g_kvdb, key);
+        app_storage_del("anki", key);
     }
     return true;
 }
@@ -211,7 +212,7 @@ bool anki_app_factory_reset(void) {
         .learning_step_minutes = 10,
         .relearning_step_minutes = 10,
     };
-    if (fdb_kv_set_blob(&g_kvdb, "anki_g_cfg",
+    if (app_storage_set_blob("anki", "anki_g_cfg",
                         fdb_blob_make(&blob, &default_cfg,
                                       sizeof(default_cfg))) != FDB_NO_ERR) {
         return false;
@@ -223,7 +224,7 @@ bool anki_app_factory_reset(void) {
         .active_deck_idx = -1, // 重置为未选中任何牌组
         .active_card_idx = 0
     };
-    if (fdb_kv_set_blob(&g_kvdb, "anki_meta",
+    if (app_storage_set_blob("anki", "anki_meta",
                         fdb_blob_make(&blob, &initial_meta,
                                       sizeof(initial_meta))) != FDB_NO_ERR) {
         return false;
@@ -237,109 +238,15 @@ bool anki_app_factory_reset(void) {
         .active_deck_idx = -1,
         .active_card_idx = 0,
     };
-    if (fdb_kv_set_blob(&g_kvdb, "anki_meta_v2",
+    if (app_storage_set_blob("anki", "anki_meta_v2",
                         fdb_blob_make(&blob, &initial_meta_v2,
                                       sizeof(initial_meta_v2))) != FDB_NO_ERR) {
         return false;
     }
 
-    // 3. 构建教程牌组 (Decks)
-    AnkiDeck tutorial_decks[3];
-    memset(tutorial_decks, 0, sizeof(tutorial_decks));
-
-    // Root Deck: Tutorial
-    tutorial_decks[0].deck_id = 1;
-    tutorial_decks[0].parent_id = -1;
-    strncpy(tutorial_decks[0].name, "Tutorial", sizeof(tutorial_decks[0].name) - 1);
-    tutorial_decks[0].total_cards_count = 3;
-    
-    // Sub Deck 01: Basic Operations (挂载了 3 张教程卡片)
-    tutorial_decks[1].deck_id = 2;
-    tutorial_decks[1].parent_id = 1;
-    strncpy(tutorial_decks[1].name, "Basic Operations", sizeof(tutorial_decks[1].name) - 1);
-    tutorial_decks[1].total_cards_count = 3;
-    tutorial_decks[1].new_cards_count = 3;
-    tutorial_decks[1].due_cards_count = 0;
-
-    // Sub Deck 02: Advanced Usage
-    tutorial_decks[2].deck_id = 3;
-    tutorial_decks[2].parent_id = 1;
-    strncpy(tutorial_decks[2].name, "Advanced Usage", sizeof(tutorial_decks[2].name) - 1);
-    tutorial_decks[2].total_cards_count = 0;
-    tutorial_decks[2].new_cards_count = 0;
-    tutorial_decks[2].due_cards_count = 0;
-
-    if (!anki_blob_save("anki_decks", "ad", sizeof(AnkiDeck),
-                        ANKI_MAX_DECK_CAPACITY, tutorial_decks, 3)) {
-        return false;
-    }
-
-    // 3. 构建教程卡片 (Cards) 并挂载到 subdeck01 (deck_id = 2) 之下
-    CardIndex tutorial_indices[3];
-    memset(tutorial_indices, 0, sizeof(tutorial_indices));
-
-    tutorial_indices[0].card_id = 1;
-    tutorial_indices[0].deck_id = 2;
-    tutorial_indices[0].status = 0; // 新卡片
-
-    tutorial_indices[1].card_id = 2;
-    tutorial_indices[1].deck_id = 2;
-    tutorial_indices[1].status = 0;
-
-    tutorial_indices[2].card_id = 3;
-    tutorial_indices[2].deck_id = 2;
-    tutorial_indices[2].status = 0;
-
-    // 存储 Index 数组到 deck_id = 2 之下
-    char key_buf[32];
-    snprintf(key_buf, sizeof(key_buf), "anki_cards_%d", 2);
-    if (fdb_kv_set_blob(&g_kvdb, key_buf,
-                        fdb_blob_make(&blob, tutorial_indices,
-                                      sizeof(tutorial_indices))) != FDB_NO_ERR) {
-        return false;
-    }
-
-    // 5. 循环构建教程卡片的文本负载 (CardPayload)
-    CardPayload payload;
-
-    // Card 1 Payload
-    memset(&payload, 0, sizeof(CardPayload));
-    strncpy(payload.front, "How to start studying a deck?", sizeof(payload.front) - 1);
-    strncpy(payload.back, "Swipe right on the deck.", sizeof(payload.back) - 1);
-    snprintf(key_buf, sizeof(key_buf), "anki_payload_%d", 1); // 以 card_id 为 key
-    if (fdb_kv_set_blob(&g_kvdb, key_buf,
-                        fdb_blob_make(&blob, &payload,
-                                      sizeof(payload))) != FDB_NO_ERR) {
-        return false;
-    }
-
-    // Card 2 Payload
-    memset(&payload, 0, sizeof(CardPayload));
-    strncpy(payload.front, "How to add cards to this deck?", sizeof(payload.front) - 1);
-    strncpy(payload.back, "Tap the menu icon on the right, then select Import.", sizeof(payload.back) - 1);
-    snprintf(key_buf, sizeof(key_buf), "anki_payload_%d", 2);
-    if (fdb_kv_set_blob(&g_kvdb, key_buf,
-                        fdb_blob_make(&blob, &payload,
-                                      sizeof(payload))) != FDB_NO_ERR) {
-        return false;
-    }
-
-    // Card 3 Payload
-    memset(&payload, 0, sizeof(CardPayload));
-    strncpy(payload.front, "How to create cards for a deck?", sizeof(payload.front) - 1);
-    strncpy(payload.back,
-            "Put .txt files in /sdcard/anki. Use one card per line: front|back. "
-            "Write \\n in back for a line break.",
-            sizeof(payload.back) - 1);
-    snprintf(key_buf, sizeof(key_buf), "anki_payload_%d", 3);
-    if (fdb_kv_set_blob(&g_kvdb, key_buf,
-                        fdb_blob_make(&blob, &payload,
-                                      sizeof(payload))) != FDB_NO_ERR) {
-        return false;
-    }
-
-    ESP_LOGI(TAG, "Anki factory reset done.");
-    return true;
+    AnkiDeck empty = {0};
+    return anki_blob_save("anki_decks", "ad", sizeof(AnkiDeck),
+                          ANKI_MAX_DECK_CAPACITY, &empty, 0);
 }
 
 void anki_storage_load_all(AnkiModel *model) {
@@ -349,7 +256,7 @@ void anki_storage_load_all(AnkiModel *model) {
     size_t read_len;
 
     // 1. 加载全局设置
-    read_len = fdb_kv_get_blob(&g_kvdb, "anki_g_cfg", fdb_blob_make(&blob, &model->global_settings, sizeof(AnkiSettings)));
+    read_len = app_storage_get_blob("anki", "anki_g_cfg", fdb_blob_make(&blob, &model->global_settings, sizeof(AnkiSettings)));
     if (read_len != sizeof(AnkiSettings)) {
         ESP_LOGI(TAG, "No global settings found, using defaults");
         // 初始化默认全局配置
@@ -366,7 +273,7 @@ void anki_storage_load_all(AnkiModel *model) {
     // 2. Load metadata. Keep the v1 key readable by older firmware.
     bool legacy_meta = false;
     anki_storage_meta_v2_t meta_v2;
-    read_len = fdb_kv_get_blob(&g_kvdb, "anki_meta_v2",
+    read_len = app_storage_get_blob("anki", "anki_meta_v2",
                                fdb_blob_make(&blob, &meta_v2, sizeof(meta_v2)));
     if (read_len == sizeof(meta_v2) && meta_v2.magic == ANKI_META_V2_MAGIC &&
         meta_v2.version == ANKI_META_V2_VERSION) {
@@ -377,7 +284,7 @@ void anki_storage_load_all(AnkiModel *model) {
     } else {
         legacy_meta = true;
         anki_storage_meta_v1_t meta_v1;
-        read_len = fdb_kv_get_blob(&g_kvdb, "anki_meta",
+        read_len = app_storage_get_blob("anki", "anki_meta",
                                    fdb_blob_make(&blob, &meta_v1, sizeof(meta_v1)));
         if (read_len == sizeof(meta_v1)) {
             model->_id_generator = meta_v1._id_generator;
@@ -467,7 +374,7 @@ void anki_storage_load_all(AnkiModel *model) {
     }
     if (legacy_meta) anki_storage_sync_meta(model);
 
-    read_len = fdb_kv_get_blob(&g_kvdb, "anki_daily_v1",
+    read_len = app_storage_get_blob("anki", "anki_daily_v1",
         fdb_blob_make(&blob, model->daily_progress,
                       sizeof(model->daily_progress)));
     if (read_len <= sizeof(model->daily_progress) &&
@@ -482,7 +389,7 @@ void anki_storage_load_all(AnkiModel *model) {
 bool anki_storage_sync_global_settings(AnkiModel *model) {
     if (!model) return false;
     struct fdb_blob blob;
-    fdb_err_t err = fdb_kv_set_blob(&g_kvdb, "anki_g_cfg", fdb_blob_make(&blob, &model->global_settings, sizeof(AnkiSettings)));
+    fdb_err_t err = app_storage_set_blob("anki", "anki_g_cfg", fdb_blob_make(&blob, &model->global_settings, sizeof(AnkiSettings)));
     if (err != FDB_NO_ERR) ESP_LOGE(TAG, "save global settings failed: %d", err);
     return err == FDB_NO_ERR;
 }
@@ -498,7 +405,7 @@ bool anki_storage_sync_meta(AnkiModel *model) {
         .active_deck_idx = model->active_deck_idx,
         .active_card_idx = model->active_card_idx,
     };
-    fdb_err_t err_v2 = fdb_kv_set_blob(&g_kvdb, "anki_meta_v2",
+    fdb_err_t err_v2 = app_storage_set_blob("anki", "anki_meta_v2",
                                        fdb_blob_make(&blob, &meta_v2,
                                                      sizeof(meta_v2)));
     if (err_v2 != FDB_NO_ERR) ESP_LOGE(TAG, "save metadata v2 failed: %d", err_v2);
@@ -519,14 +426,14 @@ bool anki_storage_sync_daily_progress(AnkiModel *model)
     if (!model) return false;
     if (model->daily_progress_count == 0) {
         struct fdb_blob blob;
-        fdb_kv_get_blob(&g_kvdb, "anki_daily_v1",
+        app_storage_get_blob("anki", "anki_daily_v1",
                         fdb_blob_make(&blob, NULL, 0));
         return blob.saved.len == 0 ||
-               fdb_kv_del(&g_kvdb, "anki_daily_v1") == FDB_NO_ERR;
+               app_storage_del("anki", "anki_daily_v1") == FDB_NO_ERR;
     }
     struct fdb_blob blob;
     size_t len = model->daily_progress_count * sizeof(AnkiDailyProgress);
-    fdb_err_t err = fdb_kv_set_blob(&g_kvdb, "anki_daily_v1",
+    fdb_err_t err = app_storage_set_blob("anki", "anki_daily_v1",
         fdb_blob_make(&blob, model->daily_progress, len));
     if (err != FDB_NO_ERR) ESP_LOGE(TAG, "save daily progress failed: %d", err);
     return err == FDB_NO_ERR;
@@ -541,7 +448,7 @@ bool anki_storage_load_schedule(const CardIndex *card,
     char key[32];
     schedule_key(key, sizeof(key), card->card_id);
     struct fdb_blob blob;
-    size_t len = fdb_kv_get_blob(&g_kvdb, key,
+    size_t len = app_storage_get_blob("anki", key,
         fdb_blob_make(&blob, schedule, sizeof(*schedule)));
     if (len == sizeof(*schedule) &&
         schedule->magic == ANKI_SCHEDULE_MAGIC &&
@@ -580,7 +487,7 @@ bool anki_storage_save_schedule(const AnkiScheduleState *schedule)
     char key[32];
     schedule_key(key, sizeof(key), schedule->card_id);
     struct fdb_blob blob;
-    fdb_err_t err = fdb_kv_set_blob(&g_kvdb, key,
+    fdb_err_t err = app_storage_set_blob("anki", key,
         fdb_blob_make(&blob, schedule, sizeof(*schedule)));
     if (err != FDB_NO_ERR) {
         ESP_LOGE(TAG, "save schedule %u failed: %d",
@@ -596,8 +503,8 @@ bool anki_storage_delete_schedule(uint32_t card_id)
     char key[32];
     schedule_key(key, sizeof(key), card_id);
     struct fdb_blob blob;
-    fdb_kv_get_blob(&g_kvdb, key, fdb_blob_make(&blob, NULL, 0));
-    return blob.saved.len == 0 || fdb_kv_del(&g_kvdb, key) == FDB_NO_ERR;
+    app_storage_get_blob("anki", key, fdb_blob_make(&blob, NULL, 0));
+    return blob.saved.len == 0 || app_storage_del("anki", key) == FDB_NO_ERR;
 }
 
 bool anki_storage_append_review(uint32_t card_id, uint32_t reviewed_at,
@@ -611,7 +518,7 @@ bool anki_storage_append_review(uint32_t card_id, uint32_t reviewed_at,
 
     struct fdb_blob blob;
     anki_review_log_meta_t meta = {0};
-    size_t meta_len = fdb_kv_get_blob(&g_kvdb, "anki_rlog_meta",
+    size_t meta_len = app_storage_get_blob("anki", "anki_rlog_meta",
         fdb_blob_make(&blob, &meta, sizeof(meta)));
     if (meta_len != sizeof(meta) || meta.magic != ANKI_REVIEW_LOG_MAGIC ||
         meta.version != ANKI_REVIEW_LOG_VERSION ||
@@ -634,7 +541,7 @@ bool anki_storage_append_review(uint32_t card_id, uint32_t reviewed_at,
     snprintf(key, sizeof(key), "anki_rlog_%u", (unsigned)meta.chunk_index);
     if (meta.chunk_count > 0) {
         size_t expected = meta.chunk_count * sizeof(entries[0]);
-        size_t len = fdb_kv_get_blob(&g_kvdb, key,
+        size_t len = app_storage_get_blob("anki", key,
             fdb_blob_make(&blob, entries, expected));
         if (len != expected) {
             ESP_LOGW(TAG, "reset corrupt review-log chunk %u",
@@ -654,9 +561,9 @@ bool anki_storage_append_review(uint32_t card_id, uint32_t reviewed_at,
         .state_after = state_after,
     };
     size_t chunk_len = meta.chunk_count * sizeof(entries[0]);
-    if (fdb_kv_set_blob(&g_kvdb, key,
+    if (app_storage_set_blob("anki", key,
         fdb_blob_make(&blob, entries, chunk_len)) != FDB_NO_ERR) return false;
     if (meta.total_reviews < UINT32_MAX) meta.total_reviews++;
-    return fdb_kv_set_blob(&g_kvdb, "anki_rlog_meta",
+    return app_storage_set_blob("anki", "anki_rlog_meta",
         fdb_blob_make(&blob, &meta, sizeof(meta))) == FDB_NO_ERR;
 }

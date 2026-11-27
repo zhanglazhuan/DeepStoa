@@ -22,6 +22,11 @@ bool epd_is_busy(void);
 // timeout; callers may continue transmitting as the diagnostic driver does.
 bool epd_wait_ready(void);
 
+/* Optional transaction diagnostics for serialized callers. Existing drawing
+ * APIs and their signatures are unchanged. Error stays latched until begin. */
+void epd_transaction_begin(void);
+int epd_transaction_error(void);
+
 // Full screen update display
 void EPD_HW_Init(void);
 void EPD_HW_Init_180(void);

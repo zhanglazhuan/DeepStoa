@@ -8,9 +8,9 @@ void wallpaper_model_init(WallpaperModel* model) {
     model->config.mode = WALLPAPER_MODE_TEXT;
     model->config.idle_timeout_s = 120;   // 默认 120 秒无操作锁屏
     model->config.slide_interval_s = 60; // 默认 60 秒切换一次
-    strncpy(model->config.img_folder_path, "A:/wallpapers", WALLPAPER_PATH_MAX - 1);
+    strncpy(model->config.img_folder_path, "/sdcard/.deepstoa/wallpaper/images", WALLPAPER_PATH_MAX - 1);
     model->config.img_folder_path[WALLPAPER_PATH_MAX - 1] = '\0';
-    strncpy(model->config.text_file_path, "A:/quotes.txt", WALLPAPER_PATH_MAX - 1);
+    strncpy(model->config.text_file_path, "/sdcard/.deepstoa/wallpaper/quotes.txt", WALLPAPER_PATH_MAX - 1);
     model->config.text_file_path[WALLPAPER_PATH_MAX - 1] = '\0';
     
     model->is_showing = false;

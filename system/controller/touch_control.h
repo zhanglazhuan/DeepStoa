@@ -16,6 +16,10 @@ extern lv_group_t *input_group;
 
 void touch_control_init(void);
 void touch_control_set_power(bool on);
+/* Called in the LVGL input read context, independently of widget events.
+ * Return true to consume the current touch sequence. Do not change UI here. */
+typedef bool (*touch_observer_t)(const lv_point_t *point, bool pressed);
+void touch_control_set_observer(touch_observer_t observer);
 
 #ifdef __cplusplus
 }

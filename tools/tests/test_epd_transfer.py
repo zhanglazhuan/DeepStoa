@@ -44,11 +44,13 @@ static uint8_t dma_buffer[EPD_TX_CHUNK], frame[129 * EPD_WIDTH];
 static uint8_t ram[2][EPD_ARRAY], expected[EPD_ARRAY];
 static uint8_t *s_tx_bounce;
 static int spi_dev, s_dc_level, dc, cs;
+static int s_transaction_error;
 static unsigned command, params[4], param_count;
 static unsigned xs, xe, ys, ye, px, py;
 static unsigned transactions, plane_bytes[2], updates, waits, update_mode;
 static unsigned cs_epoch, payload_epoch;
 static bool payload_started;
+static bool fail_next;
 static bool esp_ptr_dma_capable(const void *p) { return p == dma_buffer; }
 static void epd_read_busy(void) { waits++; }
 static void aw9523_set_pin(unsigned pin, int value) {
@@ -95,6 +97,7 @@ static void accept_byte(uint8_t value) {
 }
 static esp_err_t spi_device_transmit(int device, spi_transaction_t *t) {
     (void)device; assert(!cs);
+    if (fail_next) { fail_next = false; return 0x105; }
     assert(t->length && !(t->length % 8) && t->length <= EPD_TX_CHUNK * 8);
     transactions++;
     const uint8_t *data = t->flags & SPI_TRANS_USE_TXDATA ? t->tx_data : t->tx_buffer;
@@ -111,10 +114,13 @@ static void reset_model(bool dma) {
 }
 '''
 harness += '\n'.join(function(signature) for signature in [
+    'void epd_transaction_begin(', 'int epd_transaction_error(',
     'static void spi_write_byte(', 'static void spi_write_bytes(',
     'static void epd_set_dc(', 'static void epd_write_cmd(',
-    'static void epd_write_data(', 'static void epd_write_data_fill(',
+    'static void epd_write_data(', 'static void epd_write_data_fill(', 'static void epd_write_data_pkg(',
     'static void EPD_Update(', 'static void EPD_Part_Update_Async(',
+    'static void EPD_Restore_Full_Window(void)\n{', 'void EPD_Sync_Base_Map(',
+    'void EPD_WhiteScreen_ALL(',
     'void EPD_WhiteScreen_White(', 'void EPD_Dis_Part_Window_Async(',
 ])
 harness += r'''
@@ -151,10 +157,30 @@ int main(void) {
         check_window(dma, 13, 7, 189, 237, 129);
         check_window(dma, 799, 479, 799, 479, 100);
         check_window(dma, 1, 0, 1, 479, 100);
+        /* A status update leaves a narrow RAM window. Both-plane baseline
+         * sync and the following full-page write must restore all addresses,
+         * rather than wrapping the page bytes into that status window. */
+        reset_model(dma);
+        EPD_Dis_Part_Window_Async(0, 0, 39, 479, frame, 100);
+        unsigned old_updates = updates;
+        EPD_Sync_Base_Map(frame);
+        assert(updates == old_updates); /* RAM-only; no extra screen update. */
+        assert(!memcmp(ram[0], frame, EPD_ARRAY));
+        assert(!memcmp(ram[1], frame, EPD_ARRAY));
+        EPD_Dis_Part_Window_Async(0, 0, 39, 479, frame, 100);
+        EPD_WhiteScreen_ALL(frame);
+        assert(xs == 0 && xe == 799 && ys == 0 && ye == 479);
+        assert(!memcmp(ram[0], frame, EPD_ARRAY));
         reset_model(dma);
         EPD_Dis_Part_Window_Async(0, 0, 800, 479, frame, 100);
         EPD_Dis_Part_Window_Async(16, 0, 23, 0, frame, 2);
         assert(transactions == 0);
+        epd_transaction_begin(); fail_next = true; gpio_set_level(EPD_PIN_CS, 0); spi_write_byte(0x24);
+        gpio_set_level(EPD_PIN_CS, 1);
+        assert(epd_transaction_error() == 0x105);
+        epd_transaction_begin(); fail_next = true; gpio_set_level(EPD_PIN_CS, 0); spi_write_bytes(frame, 16);
+        gpio_set_level(EPD_PIN_CS, 1);
+        assert(epd_transaction_error() == 0x105);
     }
     puts("PASS: clear planes, strided windows, alignment, CS continuity, DMA fallback and transfer budgets");
 }

@@ -1,10 +1,13 @@
+#include "app_storage.h"
 #include <ctype.h>
 #include <dirent.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -77,7 +80,7 @@ static bool source_unchanged(uint32_t deck_id, const char *path)
     signature_key(key, sizeof(key), deck_id);
     AnkiSourceSignature stored;
     struct fdb_blob blob;
-    return fdb_kv_get_blob(&g_kvdb, key,
+    return app_storage_get_blob("anki", key,
                fdb_blob_make(&blob, &stored, sizeof(stored))) == sizeof(stored) &&
            stored.magic == SOURCE_SIGNATURE_MAGIC && stored.version == 1 &&
            stored.size == actual.size && stored.hash == actual.hash;
@@ -90,7 +93,7 @@ static void remember_source(uint32_t deck_id, const char *path)
     char key[32];
     signature_key(key, sizeof(key), deck_id);
     struct fdb_blob blob;
-    if (fdb_kv_set_blob(&g_kvdb, key,
+    if (app_storage_set_blob("anki", key,
                         fdb_blob_make(&blob, &signature,
                                       sizeof(signature))) != FDB_NO_ERR) {
         ESP_LOGW(TAG, "could not cache source signature for deck %u",
@@ -405,6 +408,7 @@ bool anki_source_sync_file(AnkiModel *model, const char *path, AnkiSyncResult *r
     if (!result) result = &local;
     memset(result, 0, sizeof(*result));
     if (!model || model->storage_fault || !path ||
+        strncmp(path, ANKI_SOURCE_ROOT "/", strlen(ANKI_SOURCE_ROOT "/")) != 0 ||
         strlen(path) >= sizeof(model->decks[0].sd_file_path)) {
         result->error = ANKI_SYNC_ERR_ARGUMENT;
         return false;
@@ -654,50 +658,221 @@ fail:
     return false;
 }
 
+// Folders are virtual nodes; each TXT owns a separate source and review history.
+#define FOLDER_PATH_MAX 512
+
+typedef struct { char path[FOLDER_PATH_MAX]; int parent; } FolderWork;
+
+static int compare_names(const void *a, const void *b)
+{
+    return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+static bool file_source(const char *path, char *cache, size_t capacity)
+{
+    uint64_t hash = hash_bytes(UINT64_C(14695981039346656037), path);
+    int written = snprintf(cache, capacity, ANKI_SOURCE_ROOT "/.cache/%016llx.txt", (unsigned long long)hash);
+    if (written < 0 || (size_t)written >= capacity) return false;
+    char temp[512];
+    snprintf(temp, sizeof(temp), "%s.tmp", cache);
+    struct stat st, after_stat;
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > ANKI_MAX_SOURCE_BYTES) return false;
+    FILE *in = fopen(path, "rb");
+    if (!in) return false;
+    FILE *out = fopen(temp, "wb");
+    if (!out) { fclose(in); return false; }
+    bool ok = true;
+    char buffer[1024];
+    size_t bytes, total = 0;
+    while ((bytes = fread(buffer, 1, sizeof(buffer), in)) != 0) {
+        total += bytes;
+        if (total > ANKI_MAX_SOURCE_BYTES || fwrite(buffer, 1, bytes, out) != bytes) { ok = false; break; }
+        vTaskDelay(1);
+    }
+    if (ferror(in) || stat(path, &after_stat) != 0 || after_stat.st_size != st.st_size ||
+        after_stat.st_mtime != st.st_mtime) ok = false;
+    fclose(in);
+    if (fflush(out) != 0) ok = false;
+    if (fclose(out) != 0) ok = false;
+    // Never publish an unparseable generated source over a working one.
+    ParsedCard *parsed = ok ? calloc(ANKI_MAX_CARDS_PER_DECK, sizeof(*parsed)) : NULL;
+    uint16_t cards = 0, skipped = 0;
+    uint32_t first = 0;
+    if (!parsed || parse_source_file(temp, parsed, &cards, &skipped, &first) != ANKI_SYNC_OK) ok = false;
+    free(parsed);
+    AnkiSourceSignature before, after;
+    bool unchanged = ok && source_signature(cache, &before) && source_signature(temp, &after) &&
+        before.hash == after.hash && before.size == after.size;
+    if (unchanged) { remove(temp); return true; }
+    if (!ok) { remove(temp); return false; }
+    // Keep the previous offsets readable if index synchronization fails.
+    char previous[512];
+    snprintf(previous, sizeof(previous), "%s.previous", cache);
+    struct stat old;
+    bool have_old = stat(cache, &old) == 0;
+    if (have_old) {
+        remove(previous);
+        if (rename(cache, previous) != 0) { remove(temp); return false; }
+    }
+    if (!app_storage_replace_file(temp, cache)) {
+        if (have_old) rename(previous, cache);
+        remove(temp);
+        return false;
+    }
+    return true;
+}
+
+// Preserve deck IDs and card offsets while adopting the new cache name.
+static bool migrate_cache_paths(AnkiModel *model)
+{
+    const char *legacy = ANKI_SOURCE_ROOT "/.sources/";
+    bool changed = false, ok = true;
+    for (unsigned i = 0; i < model->deck_count; ++i) {
+        AnkiDeck *deck = &model->decks[i];
+        if (strncmp(deck->sd_file_path, legacy, strlen(legacy))) continue;
+        char path[sizeof(deck->sd_file_path)];
+        int n = snprintf(path, sizeof(path), ANKI_SOURCE_ROOT "/.cache/%s",
+                         deck->sd_file_path + strlen(legacy));
+        if (n < 0 || (size_t)n >= sizeof(path)) { ok = false; break; }
+        const char *ext = strrchr(path, '.');
+        if (!ext || strcmp(ext, ".dir")) {
+            struct stat st;
+            if (stat(deck->sd_file_path, &st) == 0) {
+                if (!app_storage_replace_file(deck->sd_file_path, path)) { ok = false; break; }
+            } else if (errno != ENOENT || stat(path, &st) != 0) {
+                ok = false; break;
+            }
+        }
+        snprintf(deck->sd_file_path, sizeof(deck->sd_file_path), "%s", path);
+        changed = true;
+    }
+    if (changed && !anki_storage_sync_decks(model)) return false;
+    if (ok) rmdir(ANKI_SOURCE_ROOT "/.sources"); // only removes an empty old directory
+    return ok;
+}
+
 void anki_source_sync_all(AnkiModel *model)
 {
-    if (!model) return;
-
-    /* First refresh every source already known to the app, including files the
-     * user selected outside the conventional /sdcard/anki directory. */
-    uint8_t known_deck_count = model->deck_count;
-    for (uint8_t i = 0; i < known_deck_count; i++) {
-        if (!model->decks[i].sd_file_path[0]) continue;
-        if (source_unchanged(model->decks[i].deck_id,
-                             model->decks[i].sd_file_path)) continue;
-        AnkiSyncResult result;
-        anki_source_sync_file(model, model->decks[i].sd_file_path, &result);
-    }
-
-    DIR *dir = opendir(ANKI_SOURCE_ROOT);
-    if (!dir) {
-        ESP_LOGW(TAG, "%s unavailable; keeping existing source decks offline",
-                 ANKI_SOURCE_ROOT);
+    if (!model || model->storage_fault || !app_storage_ensure_dir("anki", ".cache")) return;
+    if (!migrate_cache_paths(model)) {
+        ESP_LOGW(TAG, "Cache migration incomplete; preserving the deck catalog for retry.");
         return;
     }
-
-    struct dirent *entry;
-    unsigned inspected = 0;
-    while ((entry = readdir(dir)) != NULL) {
-        if (++inspected > SOURCE_DIRECTORY_SCAN_MAX) {
-            ESP_LOGW(TAG, "%s contains too many directory entries", ANKI_SOURCE_ROOT);
-            break;
-        }
-        const char *dot = strrchr(entry->d_name, '.');
-        if (!dot || strcasecmp(dot, ".txt") != 0) continue;
-        char path[sizeof(model->decks[0].sd_file_path)];
-        int written = snprintf(path, sizeof(path), "%s/%s",
-                               ANKI_SOURCE_ROOT, entry->d_name);
-        if (written <= 0 || (size_t)written >= sizeof(path)) {
-            ESP_LOGW(TAG, "skip long filename: %s", entry->d_name);
-            continue;
-        }
-        if (find_deck_by_path(model, path) >= 0) continue;
-        if (model->deck_count >= ANKI_MAX_DECK_CAPACITY) break;
-        AnkiSyncResult result;
-        anki_source_sync_file(model, path, &result);
+    FolderWork *work = calloc(ANKI_MAX_DECK_CAPACITY, sizeof(*work));
+    bool *seen = calloc(ANKI_MAX_DECK_CAPACITY, sizeof(*seen));
+    if (!work || !seen) { free(work); free(seen); return; }
+    // Only SD-discovered decks belong in the active catalog. Legacy records
+    // remain in read-only FlashDB for recovery, never deleted by this scan.
+    unsigned keep = 0;
+    for (unsigned i = 0; i < model->deck_count; ++i) {
+        if (!strncmp(model->decks[i].sd_file_path, ANKI_SOURCE_ROOT "/.cache/",
+                     strlen(ANKI_SOURCE_ROOT "/.cache/"))) model->decks[keep++] = model->decks[i];
     }
-    closedir(dir);
+    model->deck_count = keep;
+    unsigned pending = 1, inspected_total = 0;
+    snprintf(work[0].path, sizeof(work[0].path), "%s", ANKI_SOURCE_ROOT);
+    work[0].parent = -1;
+    bool complete = true;
+    while (pending) {
+        FolderWork current = work[--pending];
+        DIR *dir = opendir(current.path);
+        if (!dir) { complete = false; break; }
+        char **names = calloc(SOURCE_DIRECTORY_SCAN_MAX, sizeof(*names));
+        if (!names) { closedir(dir); complete = false; break; }
+        size_t count = 0;
+        struct dirent *entry;
+        while (true) {
+            errno = 0;
+            entry = readdir(dir);
+            if (!entry) { if (errno) complete = false; break; }
+            if (entry->d_name[0] == '.') continue;
+            if (++inspected_total > SOURCE_DIRECTORY_SCAN_MAX || count == SOURCE_DIRECTORY_SCAN_MAX) { complete = false; break; }
+            names[count] = strdup(entry->d_name);
+            if (!names[count]) { complete = false; break; }
+            ++count;
+        }
+        closedir(dir); // no directory handles remain open during descent
+        qsort(names, count, sizeof(*names), compare_names);
+        int parent = current.parent;
+        if (strcmp(current.path, ANKI_SOURCE_ROOT)) {
+            char marker[sizeof(model->decks[0].sd_file_path)];
+            uint64_t hash = hash_bytes(UINT64_C(14695981039346656037), current.path);
+            snprintf(marker, sizeof(marker), ANKI_SOURCE_ROOT "/.cache/%016llx.dir", (unsigned long long)hash);
+            int index = find_deck_by_path(model, marker);
+            if (index < 0) {
+                // Convert the earlier folder-merged catalog into a virtual node.
+                char old[sizeof(marker)];
+                snprintf(old, sizeof(old), ANKI_SOURCE_ROOT "/.cache/%016llx.txt", (unsigned long long)hash);
+                index = find_deck_by_path(model, old);
+                if (index >= 0 && !anki_index_save(model->decks[index].deck_id, NULL, NULL, 0)) {
+                    complete = false; index = -1;
+                } else if (index < 0 && anki_model_add_deck(model, strrchr(current.path, '/') + 1, parent)) {
+                    index = model->deck_count - 1;
+                }
+            }
+            if (index >= 0) {
+                AnkiDeck *node = &model->decks[index];
+                snprintf(node->sd_file_path, sizeof(node->sd_file_path), "%s", marker);
+                snprintf(node->name, sizeof(node->name), "%s", strrchr(current.path, '/') + 1);
+                node->parent_id = parent < 0 ? UINT32_MAX : model->decks[parent].deck_id;
+                parent = index;
+                seen[index] = true;
+            } else complete = false;
+        }
+        for (size_t i = count; i > 0; --i) {
+            if (strcmp(current.path, ANKI_SOURCE_ROOT) && parent == current.parent) break;
+            char path[FOLDER_PATH_MAX];
+            int n = snprintf(path, sizeof(path), "%s/%s", current.path, names[i - 1]);
+            struct stat st;
+            if (n < 0 || (size_t)n >= sizeof(path) || stat(path, &st) != 0) { complete = false; continue; }
+            if (strlen(names[i - 1]) >= sizeof(model->decks[0].name)) { complete = false; continue; }
+            if (S_ISDIR(st.st_mode)) {
+                if (pending == ANKI_MAX_DECK_CAPACITY) { complete = false; continue; }
+                snprintf(work[pending].path, sizeof(work[pending].path), "%s", path);
+                work[pending++].parent = parent;
+                continue;
+            }
+            const char *dot = strrchr(names[i - 1], '.');
+            if (!S_ISREG(st.st_mode) || !dot || strcasecmp(dot, ".txt")) continue;
+            char cache[sizeof(model->decks[0].sd_file_path)];
+            if (!file_source(path, cache, sizeof(cache))) { complete = false; continue; }
+            int index = find_deck_by_path(model, cache);
+            char previous[96];
+            snprintf(previous, sizeof(previous), "%s.previous", cache);
+            AnkiSyncResult result;
+            if ((index >= 0 && source_unchanged(model->decks[index].deck_id, cache)) ||
+                anki_source_sync_file(model, cache, &result)) {
+                index = find_deck_by_path(model, cache);
+                if (index >= 0) {
+                    snprintf(model->decks[index].name, sizeof(model->decks[index].name), "%.*s",
+                             (int)(dot - names[i - 1]), names[i - 1]);
+                    model->decks[index].parent_id = parent < 0 ? UINT32_MAX : model->decks[parent].deck_id;
+                    seen[index] = true;
+                }
+                remove(previous);
+            } else {
+                if (stat(previous, &st) == 0) { remove(cache); rename(previous, cache); }
+                complete = false;
+            }
+        }
+        for (size_t i = 0; i < count; ++i) free(names[i]);
+        free(names);
+        if (inspected_total > SOURCE_DIRECTORY_SCAN_MAX) break;
+    }
+    // Do not prune unseen decks on an incomplete scan or transient SD failure.
+    if (complete) {
+        keep = 0;
+        for (unsigned i = 0; i < model->deck_count; ++i)
+            if (seen[i]) model->decks[keep++] = model->decks[i];
+        model->deck_count = keep;
+    } else {
+        ESP_LOGW(TAG, "Folder scan incomplete; preserving previously indexed decks. Check SD, path/deck limits and source format.");
+    }
+    model->active_deck_idx = -1;
+    anki_storage_sync_decks(model);
+    anki_storage_sync_meta(model);
+    free(work);
+    free(seen);
 }
 
 bool anki_source_load_payload(const AnkiModel *model, const CardIndex *card,

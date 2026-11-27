@@ -59,27 +59,9 @@ void anki_controller_on_show_answer(lv_event_t *e)
 void anki_controller_study_format_labels(AnkiApp *app,
                                          char labels[4][24])
 {
+    (void)app;
     static const char *names[4] = {"Again", "Hard", "Good", "Easy"};
-    AnkiScheduleOutcome outcomes[4];
-    if (!preview_current(app, outcomes)) {
-        for (int i = 0; i < 4; i++) snprintf(labels[i], 24, "%s", names[i]);
-        return;
-    }
-    CardIndex *card = &app->model->today_queue[app->model->active_card_idx];
-    uint32_t now = scheduling_time(card);
-    for (int i = 0; i < 4; i++) {
-        uint32_t delay = outcomes[i].due_at > now ? outcomes[i].due_at - now : 0;
-        if (delay < 86400U) {
-            uint32_t minutes = (delay + 59U) / 60U;
-            snprintf(labels[i], 24, "%s\n%um", names[i], (unsigned)minutes);
-        } else if (outcomes[i].interval_days < 730U) {
-            snprintf(labels[i], 24, "%s\n%ud", names[i],
-                     (unsigned)outcomes[i].interval_days);
-        } else {
-            snprintf(labels[i], 24, "%s\n%.1fy", names[i],
-                     outcomes[i].interval_days / 365.0);
-        }
-    }
+    for (int i = 0; i < 4; i++) snprintf(labels[i], 24, "%s", names[i]);
 }
 
 void anki_controller_on_rate_card(lv_event_t *e)

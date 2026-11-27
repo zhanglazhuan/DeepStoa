@@ -1,3 +1,4 @@
+#include "app_storage.h"
 #include <string.h>
 #include <stdio.h>
 #include <time.h>
@@ -99,7 +100,7 @@ static bool is_deck_in_tree(AnkiModel *model, uint32_t child_id, uint32_t root_i
     
     int current_id = (int)child_id;
     // 向上追溯，最多追溯 10 层防止死循环
-    for (int depth = 0; depth < 10 && current_id != -1; depth++) {
+    for (int depth = 0; depth < ANKI_MAX_DECK_CAPACITY && current_id != -1; depth++) {
         bool found_parent = false;
         for (int i = 0; i < model->deck_count; i++) {
             if (model->decks[i].deck_id == (uint32_t)current_id) {
@@ -359,7 +360,7 @@ bool anki_model_load_card_payload(AnkiModel *model, const CardIndex *card) {
     snprintf(key_buf, sizeof(key_buf), "anki_payload_%u", (unsigned)card->card_id);
     
     // 直接将文本数据懒加载覆盖到 model 现有的 current_card_payload 中
-    size_t read_len = fdb_kv_get_blob(&g_kvdb, key_buf, fdb_blob_make(&blob, &model->current_card_payload, sizeof(CardPayload)));
+    size_t read_len = app_storage_get_blob("anki", key_buf, fdb_blob_make(&blob, &model->current_card_payload, sizeof(CardPayload)));
     if (read_len != sizeof(CardPayload)) {
         ESP_LOGW(TAG, "Failed to load payload for card %u, len: %u",
                  (unsigned)card->card_id, (unsigned)read_len);

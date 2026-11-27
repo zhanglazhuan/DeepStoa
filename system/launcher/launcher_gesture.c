@@ -23,22 +23,18 @@
 #include "display_control.h"
 #include "touch_control.h"
 #include "wifi_manager.h"
+#include "wifi_service.h"
 #include "app_manager.h"
 #include "launcher.h"
 #include "ui_fonts.h"
 #include "lv_theme_hardcore.h"
 #include "lv_bottom_sheet.h"
 #include "lv_ui_style_guide.h"
+#include "edge_swipe.h"
 
 static const char *TAG = "gesture";
 
 /* ── Swipe thresholds (480×800 e-ink) ────────────────────────────────── */
-
-#define SWIPE_UP_DY_THRESHOLD    -60
-#define SWIPE_UP_START_Y_MIN      600
-
-#define SWIPE_DOWN_DY_THRESHOLD    30
-#define SWIPE_DOWN_START_Y_MAX     240
 
 /* ── Control panel action IDs ─────────────────────────────────────────── */
 
@@ -49,6 +45,13 @@ enum {
 };
 
 static lv_obj_t *g_ctrl_panel = NULL;
+static lv_obj_t *g_exit_overlay = NULL;
+
+static void exit_overlay_deleted(lv_event_t *e)
+{
+    (void)e;
+    g_exit_overlay = NULL;
+}
 
 /* ========================================================================
  * Exit confirm dialog (lv_bottom_sheet)
@@ -68,7 +71,11 @@ static void exit_cancel_cb(lv_event_t *e)
 
 static void show_exit_confirm_dialog(void)
 {
+    if (g_exit_overlay) return;
     lv_bottom_sheet_t *bs = lv_bottom_sheet_create(lv_layer_top());
+    if (!bs) return;
+    g_exit_overlay = bs->overlay;
+    lv_obj_add_event_cb(bs->overlay, exit_overlay_deleted, LV_EVENT_DELETE, NULL);
     lv_bottom_sheet_add_header(bs, "Exit App");
 
     lv_obj_t *content = lv_bottom_sheet_get_content(bs);
@@ -128,17 +135,17 @@ static void ctrl_panel_btn_cb(lv_event_t *e)
         bool is_on = lv_obj_has_state(btn, LV_STATE_CHECKED);
         if (is_on) {
             ESP_LOGI(TAG, "WiFi turned ON");
-            wifi_start();
+            wifi_service_request_enabled(true);
         } else {
             ESP_LOGI(TAG, "WiFi turned OFF");
-            wifi_stop();
+            wifi_service_request_enabled(false);
         }
         break;
     }
 
     case ACTION_FULL_REFRESH:
         ESP_LOGI(TAG, "Manual Full Refresh");
-        epd_display_set_flush_mode(EPD_FLUSH_MODE_FULL);
+        epd_display_request_clean();
         lv_obj_invalidate(lv_screen_active());
         break;
 
@@ -280,35 +287,36 @@ static void show_control_panel(void)
  * Global indev monitor
  * ======================================================================== */
 
-static void global_indev_event_cb(lv_event_t *e)
+static edge_swipe_t swipe;
+static bool action_pending;
+
+static void dispatch_swipe(void *data)
 {
-    static lv_point_t start_pt;
-
-    lv_indev_t *indev = lv_event_get_target(e);
-    lv_event_code_t code = lv_event_get_code(e);
-
-    if (code == LV_EVENT_PRESSED) {
-        lv_indev_get_point(indev, &start_pt);
-    } else if (code == LV_EVENT_RELEASED) {
-        lv_point_t end_pt;
-        lv_indev_get_point(indev, &end_pt);
-
-        int32_t dy = end_pt.y - start_pt.y;
-
-        /* Swipe UP from bottom → exit app */
-        if (dy < SWIPE_UP_DY_THRESHOLD && start_pt.y > SWIPE_UP_START_Y_MIN) {
-            if (app_manager_is_app_running()) {
-                show_exit_confirm_dialog();
-                ESP_LOGI(TAG, "Show exit confirm dialog");
-            }
-        }
-        /* Swipe DOWN from top → control panel */
-        else if (dy > SWIPE_DOWN_DY_THRESHOLD &&
-                 start_pt.y < SWIPE_DOWN_START_Y_MAX) {
-            show_control_panel();
-            ESP_LOGI(TAG, "Show control panel");
-        }
+    edge_swipe_action_t action = (edge_swipe_action_t)(intptr_t)data;
+    action_pending = false;
+    if (action == EDGE_SWIPE_EXIT && app_manager_is_app_running()) {
+        show_exit_confirm_dialog();
+        ESP_LOGI(TAG, "Show exit confirm dialog");
+    } else if (action == EDGE_SWIPE_PANEL) {
+        show_control_panel();
+        ESP_LOGI(TAG, "Show control panel");
     }
+}
+
+static bool observe_touch(const lv_point_t *point, bool pressed)
+{
+    edge_swipe_action_t action = edge_swipe_update(&swipe, point->x, point->y, pressed,
+        epd_display_control_get_vertical_resolution());
+    bool consume = swipe.claimed != EDGE_SWIPE_NONE || action != EDGE_SWIPE_NONE;
+    if (action != EDGE_SWIPE_NONE && !action_pending) {
+        ESP_LOGI(TAG, "Edge swipe %s: start=(%d,%d) end=(%ld,%ld)",
+                 action == EDGE_SWIPE_EXIT ? "up" : "down", swipe.start_x, swipe.start_y,
+                 (long)point->x, (long)point->y);
+        action_pending = true;
+        if (lv_async_call(dispatch_swipe, (void *)(intptr_t)action) != LV_RESULT_OK)
+            action_pending = false;
+    }
+    return consume;
 }
 
 /* ========================================================================
@@ -318,9 +326,8 @@ static void global_indev_event_cb(lv_event_t *e)
 void launcher_gesture_init(void)
 {
     if (touch_indev != NULL) {
-        lv_indev_add_event_cb(touch_indev, global_indev_event_cb,
-                              LV_EVENT_ALL, NULL);
-        ESP_LOGI(TAG, "Gesture hooks installed on touch indev");
+        touch_control_set_observer(observe_touch);
+        ESP_LOGI(TAG, "Raw touch gesture observer installed");
     } else {
         ESP_LOGE(TAG, "Failed to hook gestures: touch_indev is NULL");
     }

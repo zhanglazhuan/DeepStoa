@@ -9,6 +9,8 @@
 #include "time_service.h"
 #include "app_event.h"
 #include "wifi_manager.h"
+#include "display_control.h"
+#include "battery.h"
 
 // 使用工程专属的宏来声明图片（兼容内置和外部Flash）
 EPOS_LV_IMG_DECLARE(alarm_on);
@@ -35,6 +37,7 @@ typedef struct {
     lv_obj_t * alarm_img;
     lv_obj_t * bat_lbl;    // 电量百分比数字
     lv_obj_t * bat_img;    // 电池图片
+    lv_obj_t * charge_lbl;
     lv_obj_t * play_lbl;   // 后台播放指示
 
     lv_font_t  merged_right_font;
@@ -42,6 +45,22 @@ typedef struct {
 
 static status_bar_t g_status_bar = {0};
 static atomic_bool s_wifi_state_dirty = ATOMIC_VAR_INIT(false);
+static atomic_bool s_time_dirty = ATOMIC_VAR_INIT(false);
+static atomic_bool s_audio_dirty = ATOMIC_VAR_INIT(false);
+static atomic_bool s_battery_dirty = ATOMIC_VAR_INIT(false);
+
+static void sync_status_refresh_area(void)
+{
+    if (!g_status_bar.status_bar ||
+        lv_obj_has_flag(g_status_bar.status_bar, LV_OBJ_FLAG_HIDDEN)) {
+        epd_display_set_status_area(NULL);
+        return;
+    }
+    lv_obj_update_layout(g_status_bar.status_bar);
+    lv_area_t area;
+    lv_obj_get_coords(g_status_bar.status_bar, &area);
+    epd_display_set_status_area(&area);
+}
 
 /* ---------------- 数据源 ----------------
  * 时间来自 system/services/time（RTC + SNTP）。没对上时显示 --:--，
@@ -57,14 +76,6 @@ static void get_time_text(char * buf, size_t len) {
 
 static bool mock_is_alarm_on(void) {
     return true;
-}
-
-static int mock_get_battery_level(void) {
-    return 85;
-}
-
-static bool mock_is_charging(void) {
-    return false;
 }
 
 /* ---------------- 后台播放指示 ----------------
@@ -92,19 +103,49 @@ static void update_play_indicator(void) {
 static void on_audio_event(audio_event_t ev, audio_err_t err, void *user_data) {
     (void)err; (void)user_data;
     if (ev == AUDIO_EV_STATE_CHANGED || ev == AUDIO_EV_TRACK_CHANGED) {
-        update_play_indicator();
+        atomic_store(&s_audio_dirty, true);
     }
 }
 
 static void refresh_wifi_icon(void) {
     if (!g_status_bar.wifi_img) return;
-    bool visible = wifi_manager_is_radio_on();
+    bool visible = wifi_is_connected();
     bool hidden = lv_obj_has_flag(g_status_bar.wifi_img, LV_OBJ_FLAG_HIDDEN);
     if (visible && hidden) {
         lv_obj_remove_flag(g_status_bar.wifi_img, LV_OBJ_FLAG_HIDDEN);
     } else if (!visible && !hidden) {
         lv_obj_add_flag(g_status_bar.wifi_img, LV_OBJ_FLAG_HIDDEN);
     }
+}
+
+static const void *get_battery_icon(int percent)
+{
+    if (percent >= 95) return EPOS_LV_IMG_USE(battery_full);
+    if (percent >= 80) return EPOS_LV_IMG_USE(battery_6);
+    if (percent >= 65) return EPOS_LV_IMG_USE(battery_5);
+    if (percent >= 50) return EPOS_LV_IMG_USE(battery_4);
+    if (percent >= 35) return EPOS_LV_IMG_USE(battery_3);
+    if (percent >= 20) return EPOS_LV_IMG_USE(battery_2);
+    if (percent >= 10) return EPOS_LV_IMG_USE(battery_1);
+    return EPOS_LV_IMG_USE(battery_0);
+}
+
+static void refresh_battery(void)
+{
+    if (!g_status_bar.bat_lbl || !g_status_bar.bat_img) return;
+    int percent = battery_get_percent();
+    char text[16];
+    if (percent < 0) snprintf(text, sizeof(text), "--%%");
+    else snprintf(text, sizeof(text), "%d%%", percent);
+    if (strcmp(lv_label_get_text(g_status_bar.bat_lbl), text) != 0)
+        lv_label_set_text(g_status_bar.bat_lbl, text);
+    const void *icon = get_battery_icon(percent);
+    if (lv_image_get_src(g_status_bar.bat_img) != icon)
+        lv_image_set_src(g_status_bar.bat_img, icon);
+    bool charging = battery_charging_is_known() && battery_is_charging();
+    bool hidden = lv_obj_has_flag(g_status_bar.charge_lbl, LV_OBJ_FLAG_HIDDEN);
+    if (charging && hidden) lv_obj_remove_flag(g_status_bar.charge_lbl, LV_OBJ_FLAG_HIDDEN);
+    else if (!charging && !hidden) lv_obj_add_flag(g_status_bar.charge_lbl, LV_OBJ_FLAG_HIDDEN);
 }
 
 /* ---------------- 状态更新逻辑 ---------------- */
@@ -123,53 +164,7 @@ void lv_status_bar_update(void) {
 
     update_play_indicator();
 
-    // 3. 更新电池文字和图标状态 (使用 fmt 接口更安全)
-    int bat_level = mock_get_battery_level();
-    bool is_charging = mock_is_charging();
-    lv_label_set_text_fmt(g_status_bar.bat_lbl, "%d%%", bat_level);
-
-    // 根据电量和充电状态选择合适的电池图标
-    const void * bat_img_src;
-    if (is_charging) {
-        if (bat_level >= 95) {
-            bat_img_src = EPOS_LV_IMG_USE(battery_full_bolt);
-        } else if (bat_level >= 80) {
-            bat_img_src = EPOS_LV_IMG_USE(battery_6);
-        } else if (bat_level >= 65) {
-            bat_img_src = EPOS_LV_IMG_USE(battery_5);
-        } else if (bat_level >= 50) {
-            bat_img_src = EPOS_LV_IMG_USE(battery_4);
-        } else if (bat_level >= 35) {
-            bat_img_src = EPOS_LV_IMG_USE(battery_3);
-        } else if (bat_level >= 20) {
-            bat_img_src = EPOS_LV_IMG_USE(battery_2);
-        } else if (bat_level >= 10) {
-            bat_img_src = EPOS_LV_IMG_USE(battery_1);
-        } else {
-            bat_img_src = EPOS_LV_IMG_USE(battery_bolt);
-        }
-    } else {
-        if (bat_level >= 95) {
-            bat_img_src = EPOS_LV_IMG_USE(battery_full);
-        } else if (bat_level >= 80) {
-            bat_img_src = EPOS_LV_IMG_USE(battery_6);
-        } else if (bat_level >= 65) {
-            bat_img_src = EPOS_LV_IMG_USE(battery_5);
-        } else if (bat_level >= 50) {
-            bat_img_src = EPOS_LV_IMG_USE(battery_4);
-        } else if (bat_level >= 35) {
-            bat_img_src = EPOS_LV_IMG_USE(battery_3);
-        } else if (bat_level >= 20) {
-            bat_img_src = EPOS_LV_IMG_USE(battery_2);
-        } else if (bat_level >= 10) {
-            bat_img_src = EPOS_LV_IMG_USE(battery_1);
-        } else {
-            bat_img_src = EPOS_LV_IMG_USE(battery_0);
-        }
-    }
-
-    // 挂载电池图片，使用宏兼容外部存储
-    lv_image_set_src(g_status_bar.bat_img, bat_img_src);
+    refresh_battery();
 }
 
 /* 只在文本真的变了的时候才重设 label。
@@ -178,6 +173,7 @@ void lv_status_bar_update(void) {
  * 却照样刷，等于全天候每分钟白闪一次屏。 */
 static void refresh_time_label(void) {
     if (!g_status_bar.time_lbl) return;
+    sync_status_refresh_area();
 
     char time_str[10];
     get_time_text(time_str, sizeof(time_str));
@@ -188,19 +184,26 @@ static void refresh_time_label(void) {
     lv_label_set_text(g_status_bar.time_lbl, time_str);
 }
 
-/* 时间服务每分钟广播 tick；Wi-Fi 服务在电台启停后广播状态变化。 */
+/* Wi-Fi visibility follows the IP connection, independently of radio power. */
 static void on_status_event(app_event_t event, const void * data) {
     (void)data;
-    if (event == APP_EVENT_CLOCK_TICK) refresh_time_label();
-    else if (event == APP_EVENT_WIFI_RADIO_CHANGED) {
+    if (event == APP_EVENT_CLOCK_TICK) atomic_store(&s_time_dirty, true);
+    else if (event == APP_EVENT_WIFI_RADIO_CHANGED ||
+             event == APP_EVENT_WIFI_CONNECTED || event == APP_EVENT_WIFI_DISCONNECTED) {
         atomic_store(&s_wifi_state_dirty, true);
+    } else if (event == APP_EVENT_BATTERY_CHANGED) {
+        atomic_store(&s_battery_dirty, true);
     }
 }
 
 /* Wi-Fi 事件可能来自工作线程；只在 LVGL 线程读取状态并修改对象。 */
 static void wifi_state_timer_cb(lv_timer_t *timer) {
     (void)timer;
+    sync_status_refresh_area();
     if (atomic_exchange(&s_wifi_state_dirty, false)) refresh_wifi_icon();
+    if (atomic_exchange(&s_time_dirty, false)) refresh_time_label();
+    if (atomic_exchange(&s_audio_dirty, false)) update_play_indicator();
+    if (atomic_exchange(&s_battery_dirty, false)) refresh_battery();
 }
 
 /* ---------------- UI 初始化逻辑 ---------------- */
@@ -263,6 +266,10 @@ void lv_status_bar_init(void) {
     g_status_bar.merged_right_font.fallback = custom_font_normal.fallback;
     lv_obj_set_style_text_font(g_status_bar.bat_lbl, &g_status_bar.merged_right_font, 0);
 
+    g_status_bar.charge_lbl = lv_label_create(g_status_bar.right_cont);
+    lv_label_set_text(g_status_bar.charge_lbl, LV_SYMBOL_CHARGE);
+    lv_obj_add_flag(g_status_bar.charge_lbl, LV_OBJ_FLAG_HIDDEN);
+
     // 4. 电池图标
     g_status_bar.bat_img = lv_image_create(g_status_bar.right_cont);
     lv_image_set_src(g_status_bar.bat_img, EPOS_LV_IMG_USE(battery_0));
@@ -287,6 +294,7 @@ void lv_status_bar_set_visible(bool visible) {
     } else {
         lv_obj_add_flag(g_status_bar.status_bar, LV_OBJ_FLAG_HIDDEN);
     }
+    sync_status_refresh_area();
 }
 
 // 可选：获取状态栏高度

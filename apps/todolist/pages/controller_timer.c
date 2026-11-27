@@ -11,6 +11,7 @@
 #include "../model.h"
 #include "../storage.h"
 #include "../app.h"
+#include "display_control.h"
 
 static const char *TAG = "todolist_controller_timer";
 
@@ -23,6 +24,33 @@ extern TodoListApp g_todolist_app;
 #define TIMER_POLL_PERIOD_MS 1000
 
 static void timer_tick_cb(lv_timer_t * timer);
+
+/* Diagnostic only: reads a counter and logs; never invalidates the screen. */
+static void pause_probe_cb(lv_timer_t *timer)
+{
+    TodoListTimerController *ctx = lv_timer_get_user_data(timer);
+    if (!ctx->pause_probe_settled) {
+        if (!epd_display_is_idle()) return;
+        ctx->pause_probe_settled = true;
+        ctx->pause_refresh_count = epd_display_get_refresh_count();
+        ESP_LOGI(TAG, "Paused screen: hardware idle, observation starts now");
+        lv_timer_set_period(timer, 8000);
+        return;
+    }
+    epd_display_stats_t stats;
+    if (!epd_display_get_stats(&stats)) return;
+    uint32_t count = stats.physical_updates;
+    /* Activations are counted after their transaction completes. A zero delta
+     * does not mean idle when a slow waveform is still in flight. */
+    ESP_LOGI(TAG, "Paused screen: sample=%u, %lu completed physical refreshes in last 8s; pending=%d in_flight=%d faulted=%d",
+             (unsigned)++ctx->pause_probe_samples, (unsigned long)(count - ctx->pause_refresh_count),
+             stats.pending, stats.in_flight, stats.faulted);
+    ctx->pause_refresh_count = count;
+    if (ctx->pause_probe_samples < 3) return;
+    epd_display_set_refresh_trace(false);
+    ctx->pause_probe = NULL;
+    lv_timer_delete(timer);
+}
 
 /* 把「当前应该显示成什么」推到面板，值没变就什么都不做。 */
 static void timer_push_display(TodoListController* controller, bool force)
@@ -93,8 +121,10 @@ void controller_timer_init(struct TodoListController* controller) {
 }
 
 void controller_timer_deinit(struct TodoListController* controller) {
+    epd_display_set_refresh_trace(false);
     if (controller->timer_ctx != NULL) {
         if (controller->timer_ctx->timer) lv_timer_delete(controller->timer_ctx->timer);
+        if (controller->timer_ctx->pause_probe) lv_timer_delete(controller->timer_ctx->pause_probe);
         free(controller->timer_ctx);
         controller->timer_ctx = NULL;
     }
@@ -103,15 +133,25 @@ void controller_timer_deinit(struct TodoListController* controller) {
 /* 只有「在 Timer 页 + 正在计时」才需要轮询。
  * 其他情况让定时器停着 —— 已用时是按时间戳算的，不靠 tick 累加，停掉不会丢时间。 */
 void controller_timer_resume_polling(struct TodoListController* controller) {
+    epd_display_set_refresh_trace(false);
     if (!controller || !controller->timer_ctx || !controller->timer_ctx->timer) return;
     if (!todolist_model_timer_is_running(controller->model)) return;
+    if (controller->timer_ctx->pause_probe) {
+        lv_timer_delete(controller->timer_ctx->pause_probe);
+        controller->timer_ctx->pause_probe = NULL;
+    }
     lv_timer_resume(controller->timer_ctx->timer);
     lv_timer_reset(controller->timer_ctx->timer);
 }
 
 void controller_timer_pause_polling(struct TodoListController* controller) {
+    epd_display_set_refresh_trace(false);
     if (!controller || !controller->timer_ctx || !controller->timer_ctx->timer) return;
     lv_timer_pause(controller->timer_ctx->timer);
+    if (controller->timer_ctx->pause_probe) {
+        lv_timer_delete(controller->timer_ctx->pause_probe);
+        controller->timer_ctx->pause_probe = NULL;
+    }
 }
 
 // Timer 页：开始/暂停
@@ -133,12 +173,18 @@ void controller_on_timer_start_pause(lv_event_t * e) {
         controller_timer_resume_polling(controller);
     }
 
+    epd_display_set_refresh_trace(!running);
     /* 暂停/继续时把剩余时间也对一次，避免显示停在上一档 */
     timer_invalidate_display_key(controller);
     timer_push_display(controller, false);
-    /* Last, include both changed areas in the same LVGL frame. Otherwise
-     * the countdown window can hide the Pause/Start button update. */
+    /* Last, select the refresh mode for the complete updated UI. */
     todolist_view_timer_set_running(running);
+    if (!running) {
+        controller->timer_ctx->pause_probe_settled = false;
+        controller->timer_ctx->pause_probe_samples = 0;
+        controller->timer_ctx->pause_probe = lv_timer_create(pause_probe_cb, 250, controller->timer_ctx);
+        ESP_LOGI(TAG, "Timer paused; polling stopped; one clean frame requested");
+    }
 }
 
 /* 停表并把当前任务切到 next_id（0 = 没有下一个）。

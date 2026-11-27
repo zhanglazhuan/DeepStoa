@@ -1,176 +1,181 @@
-/*
- * NomadCast — sys/battery: periodic battery monitor.
- *
- * Every 5 min: read voltage (ADC1_CH2 / GPIO3, x2 divider), quantize to percent
- * via a Li-ion OCV table, read charging (CHAG / GPIO38 low). When the status-bar
- * icon bucket or charging state changes, fire APP_EVENT_BATTERY_CHANGED.
- * ADC logic ported from debug/t_battery.
- */
+/* V1.1 battery monitor, ported from debug/t_battery.
+ * Sampling and event delivery run on the LVGL thread. The display owns
+ * GPIO17 and the shared AW9523 bus; never reset it here. */
 #include "battery.h"
 #include <string.h>
 #include "app_event.h"
 #include "lvgl.h"
-#include "driver/gpio.h"
+#include "aw9523.h"
+#include "deepstoa_v1.h"
 #include "esp_adc/adc_oneshot.h"
 #include "esp_adc/adc_cali.h"
 #include "esp_adc/adc_cali_scheme.h"
 #include "esp_log.h"
-#include "esp_err.h"
+#include "esp_timer.h"
+
+#define BAT_SAMPLES 32
+#define BAT_STATUS_PERIOD_MS 5000
+#define BAT_VOLTAGE_PERIOD_US (60LL * 1000000)
 
 static const char *TAG = "battery";
-
-#define PIN_CHAG        GPIO_NUM_38
-#define BAT_ADC_UNIT    ADC_UNIT_1
-#define BAT_ADC_CHANNEL ADC_CHANNEL_2      /* GPIO3 on ESP32-S3 */
-#define BAT_DIVIDER     2
-#define BAT_SAMPLES     16
-#define BAT_PERIOD_MS   300000             /* 5 minutes */
-
 static struct {
     adc_oneshot_unit_handle_t adc;
     adc_cali_handle_t cali;
+    adc_channel_t channel;
     lv_timer_t *timer;
-    int last_bucket;                 /* -1 => first sample always fires */
+    int64_t next_voltage_us;
     int last_percent;
     bool last_charging;
+    bool charging_known;
+    bool initialized;
     battery_backend_t backend;
     bool backend_set;
-} s_battery_ctx = {
-    .last_bucket = -1,
-    .last_percent = -1,
-};
+} s_battery_ctx = {.last_percent = -1};
 
-/* Li-ion open-circuit voltage (real mV after x2 divider) → percent. */
 static int battery_percent_from_mv(int mv)
 {
-    static const struct { int mv; int pct; } TBL[] = {
+    static const struct { int mv, pct; } curve[] = {
         {4200, 100}, {4000, 85}, {3900, 75}, {3800, 60},
-        {3700, 40},  {3600, 20}, {3500, 10}, {3300, 0},
+        {3700, 40}, {3600, 20}, {3500, 10}, {3300, 0},
     };
-    const int N = (int)(sizeof(TBL) / sizeof(TBL[0]));
-    if (mv >= TBL[0].mv)     return 100;
-    if (mv <= TBL[N - 1].mv) return 0;
-    for (int i = 0; i < N - 1; i++) {
-        if (mv <= TBL[i].mv && mv >= TBL[i + 1].mv) {
-            int dv = TBL[i].mv  - TBL[i + 1].mv;
-            int dp = TBL[i].pct - TBL[i + 1].pct;
-            return TBL[i + 1].pct + (mv - TBL[i + 1].mv) * dp / dv;
-        }
+    if (mv >= curve[0].mv) return 100;
+    for (unsigned i = 1; i < sizeof(curve) / sizeof(curve[0]); ++i) {
+        if (mv >= curve[i].mv)
+            return curve[i].pct + (mv - curve[i].mv) *
+                (curve[i - 1].pct - curve[i].pct) / (curve[i - 1].mv - curve[i].mv);
     }
     return 0;
 }
 
-/* Mirror lv_status_bar get_battery_icon() thresholds so the event fires exactly
- * when the displayed icon would change. */
-static int battery_bucket(int pct)
+static bool read_voltage(int *out_mv)
 {
-    if (pct >= 100) return 7;
-    if (pct >= 86)  return 6;
-    if (pct >= 72)  return 5;
-    if (pct >= 58)  return 4;
-    if (pct >= 43)  return 3;
-    if (pct >= 29)  return 2;
-    if (pct >= 15)  return 1;
-    return 0;
-}
-
-/* Averaged real battery voltage in millivolts (after x2 divider). 0 on failure. */
-static int battery_voltage_mv(void)
-{
-    long sum = 0;
-    int got = 0;
-    for (int i = 0; i < BAT_SAMPLES; i++) {
+    if (s_battery_ctx.backend_set)
+        return s_battery_ctx.backend.read_voltage_mv(out_mv, s_battery_ctx.backend.user_data);
+    if (!s_battery_ctx.adc || !s_battery_ctx.cali) return false;
+    int sum = 0, count = 0;
+    for (int i = 0; i < BAT_SAMPLES; ++i) {
         int raw, mv;
-        if (adc_oneshot_read(s_battery_ctx.adc, BAT_ADC_CHANNEL, &raw) != ESP_OK) continue;
+        if (adc_oneshot_read(s_battery_ctx.adc, s_battery_ctx.channel, &raw) != ESP_OK) continue;
         if (adc_cali_raw_to_voltage(s_battery_ctx.cali, raw, &mv) != ESP_OK) continue;
         sum += mv;
-        got++;
+        ++count;
     }
-    if (got == 0) return 0;
-    return (int)(sum / got) * BAT_DIVIDER;
+    // C4 filters the divider; no sleeps inside the UI callback.
+    if (count < BAT_SAMPLES / 2) return false;
+    *out_mv = (sum * 2 + count / 2) / count;
+    return true;
+}
+
+static bool read_charging(bool *out_charging)
+{
+    if (s_battery_ctx.backend_set)
+        return s_battery_ctx.backend.read_charging(out_charging, s_battery_ctx.backend.user_data);
+    uint8_t port;
+    if (!aw9523_get_i2c_bus() || aw9523_read_port_checked(1, &port) != ESP_OK) return false;
+    bool usb = !(port & (1U << AW9523_GET_BIT(DEEPV1_AW_PIN_USB_DETECT)));
+    bool chag = !(port & (1U << AW9523_GET_BIT(DEEPV1_AW_PIN_CHARGE)));
+    *out_charging = usb && chag;
+    return true;
 }
 
 static void battery_sample(void)
 {
-    int mv = 0;
-    bool have_mv = s_battery_ctx.backend_set && s_battery_ctx.backend.read_voltage_mv &&
-                   s_battery_ctx.backend.read_voltage_mv(&mv, s_battery_ctx.backend.user_data);
-    if (!have_mv) mv = battery_voltage_mv();
-
-    int  pct      = battery_percent_from_mv(mv);
+    int old_percent = s_battery_ctx.last_percent;
+    bool old_charging = s_battery_ctx.last_charging;
+    bool old_known = s_battery_ctx.charging_known;
+    int64_t now = esp_timer_get_time();
+    if (now >= s_battery_ctx.next_voltage_us) {
+        int mv;
+        if (read_voltage(&mv) && mv >= 2500 && mv <= 4350) {
+            s_battery_ctx.last_percent = battery_percent_from_mv(mv);
+            s_battery_ctx.next_voltage_us = now + BAT_VOLTAGE_PERIOD_US;
+            ESP_LOGI(TAG, "VBAT=%d mV estimated_level=%d%%", mv, s_battery_ctx.last_percent);
+        } else {
+            // Retry at the next 5-second tick; never turn an ADC error into 0%.
+            ESP_LOGW(TAG, "Battery voltage unavailable; retaining last valid level");
+        }
+    }
     bool charging = false;
-    bool have_charging = s_battery_ctx.backend_set && s_battery_ctx.backend.read_charging &&
-                         s_battery_ctx.backend.read_charging(&charging, s_battery_ctx.backend.user_data);
-    if (!have_charging) charging = (gpio_get_level(PIN_CHAG) == 0);
-    int  bucket   = battery_bucket(pct);
-
-    bool changed = (bucket != s_battery_ctx.last_bucket) || (charging != s_battery_ctx.last_charging);
-
-    s_battery_ctx.last_percent  = pct;
-    s_battery_ctx.last_charging = charging;
-    s_battery_ctx.last_bucket   = bucket;
-
-    if (changed) {
-        app_event_battery_t data = { .percent = pct, .charging = charging };
+    s_battery_ctx.charging_known = read_charging(&charging);
+    s_battery_ctx.last_charging = s_battery_ctx.charging_known && charging;
+    if (!s_battery_ctx.charging_known) ESP_LOGW(TAG, "Charging state unavailable");
+    if (old_percent != s_battery_ctx.last_percent || old_charging != s_battery_ctx.last_charging ||
+        old_known != s_battery_ctx.charging_known) {
+        app_event_battery_t data = {
+            .percent = s_battery_ctx.last_percent, .charging = s_battery_ctx.last_charging,
+            .charging_known = s_battery_ctx.charging_known,
+        };
         app_event_fire(APP_EVENT_BATTERY_CHANGED, &data);
-        ESP_LOGI(TAG, "%d%% charging=%d (mv=%d) -> event", pct, charging, mv);
+        ESP_LOGI(TAG, "battery changed: %d%% charging=%s", data.percent,
+                 data.charging_known ? (data.charging ? "YES" : "NO") : "UNKNOWN");
     }
 }
 
-static void battery_timer_cb(lv_timer_t *t)
+static void battery_timer_cb(lv_timer_t *timer)
 {
-    (void)t;
+    (void)timer;
     battery_sample();
+}
+
+static esp_err_t init_adc(void)
+{
+    adc_unit_t unit;
+    esp_err_t err = adc_oneshot_io_to_channel(DEEPV1_PIN_BATTERY_SENSE, &unit, &s_battery_ctx.channel);
+    if (err != ESP_OK) return err;
+    adc_oneshot_unit_init_cfg_t unit_cfg = {.unit_id = unit};
+    err = adc_oneshot_new_unit(&unit_cfg, &s_battery_ctx.adc);
+    if (err != ESP_OK) return err;
+    adc_oneshot_chan_cfg_t channel_cfg = {.atten = ADC_ATTEN_DB_12, .bitwidth = ADC_BITWIDTH_12};
+    err = adc_oneshot_config_channel(s_battery_ctx.adc, s_battery_ctx.channel, &channel_cfg);
+    if (err == ESP_OK) {
+        adc_cali_curve_fitting_config_t cali_cfg = {
+            .unit_id = unit, .chan = s_battery_ctx.channel,
+            .atten = ADC_ATTEN_DB_12, .bitwidth = ADC_BITWIDTH_12,
+        };
+        err = adc_cali_create_scheme_curve_fitting(&cali_cfg, &s_battery_ctx.cali);
+    }
+    if (err != ESP_OK) {
+        adc_oneshot_del_unit(s_battery_ctx.adc);
+        s_battery_ctx.adc = NULL;
+        s_battery_ctx.cali = NULL;
+    }
+    return err;
 }
 
 void battery_init(void)
 {
+    if (s_battery_ctx.initialized) return;
     if (!s_battery_ctx.backend_set) {
-        adc_oneshot_unit_init_cfg_t unit_cfg = { .unit_id = BAT_ADC_UNIT };
-        ESP_ERROR_CHECK(adc_oneshot_new_unit(&unit_cfg, &s_battery_ctx.adc));
-
-        adc_oneshot_chan_cfg_t chan_cfg = {
-            .atten    = ADC_ATTEN_DB_12,
-            .bitwidth = ADC_BITWIDTH_12,
-        };
-        ESP_ERROR_CHECK(adc_oneshot_config_channel(s_battery_ctx.adc, BAT_ADC_CHANNEL, &chan_cfg));
-
-        adc_cali_curve_fitting_config_t cali_cfg = {
-            .unit_id  = BAT_ADC_UNIT,
-            .atten    = ADC_ATTEN_DB_12,
-            .bitwidth = ADC_BITWIDTH_12,
-        };
-        ESP_ERROR_CHECK(adc_cali_create_scheme_curve_fitting(&cali_cfg, &s_battery_ctx.cali));
-
-        gpio_config_t io = {
-            .intr_type    = GPIO_INTR_DISABLE,
-            .mode         = GPIO_MODE_INPUT,
-            .pin_bit_mask = BIT64(PIN_CHAG),
-            .pull_up_en   = GPIO_PULLUP_ENABLE,
-            .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        };
-        ESP_ERROR_CHECK(gpio_config(&io));
+        esp_err_t err = init_adc();
+        if (err != ESP_OK) ESP_LOGE(TAG, "Battery ADC unavailable: %s", esp_err_to_name(err));
     }
-
-    battery_sample();                       /* immediate — initialize the icon */
-    s_battery_ctx.timer = lv_timer_create(battery_timer_cb, BAT_PERIOD_MS, NULL);
-    lv_timer_set_repeat_count(s_battery_ctx.timer, -1);
-
-    ESP_LOGI(TAG, "Initialized (5-min sampler, backend=%s)",
-             s_battery_ctx.backend_set ? "external gauge" : "ADC1_CH2/CHAG GPIO38");
+    s_battery_ctx.timer = lv_timer_create(battery_timer_cb, BAT_STATUS_PERIOD_MS, NULL);
+    if (!s_battery_ctx.timer) {
+        if (s_battery_ctx.cali) adc_cali_delete_scheme_curve_fitting(s_battery_ctx.cali);
+        if (s_battery_ctx.adc) adc_oneshot_del_unit(s_battery_ctx.adc);
+        s_battery_ctx.adc = NULL;
+        s_battery_ctx.cali = NULL;
+        ESP_LOGE(TAG, "Cannot create battery sampler");
+        return;
+    }
+    s_battery_ctx.initialized = true;
+    battery_sample();
+    ESP_LOGI(TAG, "Battery monitor ready: GPIO%d x2, voltage=60s charge=5s",
+             DEEPV1_PIN_BATTERY_SENSE);
 }
 
 void battery_set_backend(const battery_backend_t *backend)
 {
-    if (!backend) {
+    if (s_battery_ctx.initialized) return;
+    if (backend && backend->read_voltage_mv && backend->read_charging) {
+        s_battery_ctx.backend = *backend;
+        s_battery_ctx.backend_set = true;
+    } else {
         memset(&s_battery_ctx.backend, 0, sizeof(s_battery_ctx.backend));
         s_battery_ctx.backend_set = false;
-        return;
     }
-    s_battery_ctx.backend = *backend;
-    s_battery_ctx.backend_set = s_battery_ctx.backend.read_voltage_mv != NULL &&
-                    s_battery_ctx.backend.read_charging != NULL;
 }
 
-int  battery_get_percent(void) { return s_battery_ctx.last_percent; }
+int battery_get_percent(void) { return s_battery_ctx.last_percent; }
 bool battery_is_charging(void) { return s_battery_ctx.last_charging; }
+bool battery_charging_is_known(void) { return s_battery_ctx.charging_known; }

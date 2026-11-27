@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <lvgl.h>
+#include "display_panel_types.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -41,45 +42,54 @@ typedef enum {
     DISPLAY_STATE_POWERED_OFF,
 } display_state_t;
 
-// EPD rendering state; owned privately by display_control.c.
-typedef struct {
-    uint8_t *epd_buffer;
-    uint8_t *epd_buffer_4g;
-    epd_orientation_t orientation;
-    epd_flush_mode_t flush_mode;
-    lv_area_t dirty_area;
-    bool is_first_flush_in_cycle;
-    display_state_t state;
-    bool is_fast_lut_loaded;
-    bool need_hw_sync_after_wakeup;
-    bool need_sync_base;
-    bool next_frame_flush_mode;
-    epd_flush_mode_t requested_flush_mode;
-    bool transition_frame_ready;
-    bool is_4g_lut_loaded;
-    bool has_refresh_area;
-    lv_area_t refresh_area;
-    uint16_t screen_w;
-    uint16_t screen_h;
-} epd_context_t;
-
 // ── API ────────────────────────────────────────────────────────────────
 void display_control_init(void);
 void display_control_deinit(void);
 
+/* UI task only: a scene cancels obsolete pending frames, never an active SPI
+ * transaction. Clean is a one-shot requirement on the next complete LVGL frame. */
+void epd_display_scene_changed(void);
+void epd_display_request_clean(void);
+/* UI task only: next complete frame uses FAST (or CLEAN if unsupported), then
+ * sleeps the panel. The MCU stays awake; the next changed frame wakes CLEAN. */
+void epd_display_request_fast_sleep(void);
+void epd_display_hint_region(const lv_area_t *area);
+void epd_display_set_status_area(const lv_area_t *area);
+
+typedef struct {
+    uint32_t submitted, presented, coalesced, skipped, rejected, physical_updates;
+    uint32_t scene;
+    bool pending, in_flight, faulted;
+    unsigned consecutive_failures;
+    display_error_t last_error;
+    display_phase_t last_phase;
+} epd_display_stats_t;
+bool epd_display_get_stats(epd_display_stats_t *stats);
+/* Immutable backend/board descriptor, including supported vs qualified features. */
+bool epd_display_get_panel_info(display_panel_info_t *info);
+
 void epd_display_set_orientation(epd_orientation_t orient);
 epd_orientation_t epd_display_get_orientation(void);
 
+/* Legacy source-compatible requests. There is no persistent hardware mode. */
 void epd_display_set_flush_mode(epd_flush_mode_t mode);
 void epd_display_set_flush_mode_next_frame(epd_flush_mode_t mode);
+/* Establish the transition using a full waveform instead of partial refresh. */
+void epd_display_set_flush_mode_next_frame_with_base(epd_flush_mode_t mode, bool full_base);
 epd_flush_mode_t epd_display_get_flush_mode(void);
 
 void epd_display_clear_buffer(void);
 void epd_display_flush_once(epd_flush_mode_t mode);
 void epd_display_sync_base(void);
-/* Restrict post-transition window updates to one UI area.  The restriction
- * is bypassed while the initial static keyboard frame establishes its base. */
+/* Count activations of completed transactions (a window plan can activate more
+ * than once). Check stats.in_flight as well before interpreting zero as idle. */
+uint32_t epd_display_get_refresh_count(void);
+bool epd_display_is_idle(void);
+void epd_display_set_refresh_trace(bool enabled);
+/* Legacy aliases for region hints. They never discard pixels outside a region. */
 void epd_display_set_refresh_area(bool enable, const lv_area_t *area);
+/* Persistent system overlay allowed alongside a page's window; NULL disables it. */
+void epd_display_set_overlay_area(const lv_area_t *area);
 
 void epd_display_show_4gray_image(const uint8_t *image_2bpp);
 void epd_display_show_4gray_buffers(const uint8_t *ram1, const uint8_t *ram2);
@@ -89,6 +99,7 @@ void epd_display_exit_4gray_mode(void);
 uint16_t epd_display_control_get_vertical_resolution(void);
 uint16_t epd_display_control_get_horizontal_resolution(void);
 
+/* Thread-safe asynchronous power requests; return means accepted, not completed. */
 int  epd_display_control_sleep_ctrl(bool on);
 int  epd_display_control_pwr_ctrl(bool on);
 int  epd_display_control_set_render_enabled(bool on);

@@ -6,6 +6,7 @@
 #include "lv_page.h"
 #include "lv_theme_hardcore.h"
 #include "launcher.h"
+#include "display_control.h"
 
 #define HOME_COLUMNS 3
 #define HOME_ROWS 4
@@ -176,6 +177,7 @@ void launcher_home_ui(void)
     if (s_home_ctx.current_page >= s_home_ctx.page_count) s_home_ctx.current_page = s_home_ctx.page_count - 1;
 
     lv_scr_load(home.screen);
+    epd_display_scene_changed();
     lv_obj_update_layout(home.screen);
     lv_coord_t cell_w = (lv_obj_get_width(s_home_ctx.grid) - 20 - 40) / HOME_COLUMNS;
     lv_coord_t cell_h = (lv_obj_get_height(s_home_ctx.grid) - 20 - 60) / HOME_ROWS;

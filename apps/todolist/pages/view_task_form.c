@@ -339,14 +339,15 @@ static lv_obj_t* build_task_form_page(struct TodoListApp* app, void* user_data) 
     lv_obj_add_flag(button_cont, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(button_cont, bg_click_cb, LV_EVENT_CLICKED, ctx);
     
-    lv_obj_t* cancel_btn = lv_btn_create(button_cont);
-    ui_style_set_btn_secondary(cancel_btn);
-    lv_obj_set_size(cancel_btn, 180, 60);
-    lv_obj_add_event_cb(cancel_btn, task_form_back, LV_EVENT_CLICKED, app);
+    lv_obj_t* secondary_btn = lv_btn_create(button_cont);
+    ui_style_set_btn_secondary(secondary_btn);
+    lv_obj_set_size(secondary_btn, 180, 60);
+    lv_obj_add_event_cb(secondary_btn, is_edit_mode ? task_form_delete : task_form_back,
+                        LV_EVENT_CLICKED, app);
     
-    lv_obj_t* cancel_label = lv_label_create(cancel_btn);
-    lv_label_set_text(cancel_label, "Cancel");
-    lv_obj_center(cancel_label);
+    lv_obj_t* secondary_label = lv_label_create(secondary_btn);
+    lv_label_set_text(secondary_label, is_edit_mode ? "Delete" : "Cancel");
+    lv_obj_center(secondary_label);
     
     lv_obj_t* confirm_btn = lv_btn_create(button_cont);
     ui_style_set_btn_primary(confirm_btn);
@@ -356,23 +357,6 @@ static lv_obj_t* build_task_form_page(struct TodoListApp* app, void* user_data) 
     lv_obj_t* confirm_label = lv_label_create(confirm_btn);
     lv_label_set_text(confirm_label, "Confirm");
     lv_obj_center(confirm_label);
-
-    /* 编辑模式下给一个明确的删除入口。
-     * 左滑删除仍然保留（有二次确认），但盲滑在墨水屏上既不可发现也不好瞄准，
-     * 不该是删除任务的唯一途径。 */
-    if (is_edit_mode) {
-        lv_obj_t* delete_btn = lv_btn_create(content_cont);
-        ui_style_set_btn_secondary(delete_btn);
-        lv_obj_set_width(delete_btn, LV_PCT(100));
-        lv_obj_set_height(delete_btn, 60);
-        lv_obj_set_style_margin_top(delete_btn, 16, LV_PART_MAIN);
-        lv_obj_add_event_cb(delete_btn, task_form_delete, LV_EVENT_CLICKED, app);
-
-        lv_obj_t* delete_label = lv_label_create(delete_btn);
-        lv_label_set_text(delete_label, LV_SYMBOL_TRASH "  Delete Task");
-        lv_obj_center(delete_label);
-    }
-
 
     // --- 键盘 ---
     ctx->keyboard = lv_keyboard_create(page.screen);

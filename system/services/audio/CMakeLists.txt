@@ -7,5 +7,5 @@ idf_component_register(
         "pcm_wav.c"
     INCLUDE_DIRS "."
     REQUIRES lvgl esp_timer
-    PRIV_REQUIRES controller events board_audio esp-sr
+    PRIV_REQUIRES controller events board_audio
 )

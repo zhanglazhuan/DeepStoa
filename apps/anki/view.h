@@ -27,6 +27,7 @@ enum anki_page_id_t{
 // 用于存放页面级别上下文，方便局部刷新
 typedef struct {
     lv_obj_t * deck_list_cont;
+    bool expanded[ANKI_MAX_DECK_CAPACITY];
 } AnkiViewDecksCtx;
 
 typedef struct AnkiViewStudyCtx {

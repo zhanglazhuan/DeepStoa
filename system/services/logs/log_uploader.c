@@ -25,7 +25,7 @@
 
 static const char *TAG = "log_upload";
 
-#define LOG_BASE_PATH       "/sdcard/.nomadcast/logs"
+#define LOG_BASE_PATH       "/sdcard/.deepstoa/logs"
 /* PC 上的 server/run.py —— news / ota / logs 同一个端口，
  * 192.168.137.1 是 Windows 移动热点的固定网关。详见 server/README.md。 */
 #define PODCAST_SERVER      "http://192.168.137.1:8000"

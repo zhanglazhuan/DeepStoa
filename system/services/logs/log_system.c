@@ -18,7 +18,7 @@
 
 static const char *TAG = "log_sys";
 
-#define LOG_BASE_PATH   "/sdcard/.nomadcast/logs"
+#define LOG_BASE_PATH   "/sdcard/.deepstoa/logs"
 #define MAX_SESSION_KB  100
 #define MAX_SESSION_BYTES (MAX_SESSION_KB * 1024)
 #define RING_LINES      128
@@ -205,7 +205,7 @@ void log_page_nav(const char *direction, const char *page_name)
 
 static void ensure_log_dir(void)
 {
-    mkdir("/sdcard/.nomadcast", 0755);
+    mkdir("/sdcard/.deepstoa", 0755);
     mkdir(LOG_BASE_PATH, 0755);
 }
 

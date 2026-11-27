@@ -1,4 +1,5 @@
 #include "storage.h"
+#include "app_storage.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -8,8 +9,8 @@
 #include "esp_log.h"
 
 static const char *TAG = "mistakebook_store";
-static const char *CARD_PATH = "/sdcard/mistakebook/cards.csv";
-static const char *TEMP_PATH = "/sdcard/mistakebook/cards.csv.tmp";
+static const char *CARD_PATH = "/sdcard/.deepstoa/mistakebook/cards.csv";
+static const char *TEMP_PATH = "/sdcard/.deepstoa/mistakebook/cards.csv.tmp";
 
 /* Splitting in place keeps empty CSV fields in their original positions. */
 static bool parse_card(char *line, MistakebookCard *card)
@@ -50,6 +51,7 @@ static bool parse_card(char *line, MistakebookCard *card)
 void mistakebook_storage_load(MistakebookModel *model)
 {
     FILE *file = fopen(CARD_PATH, "r");
+    if (!file && errno == ENOENT) file = fopen("/sdcard/mistakebook/cards.csv", "r");
     if (!file) {
         if (errno != ENOENT) {
             model->load_error = true;
@@ -86,6 +88,7 @@ void mistakebook_storage_load(MistakebookModel *model)
 bool mistakebook_storage_save(const MistakebookModel *model)
 {
     if (!model || model->read_only || model->load_error) return false;
+    if (!app_storage_ensure_dir("mistakebook", NULL)) return false;
     FILE *file = fopen(TEMP_PATH, "w");
     if (!file) return false;
     bool ok = true;
@@ -106,7 +109,7 @@ bool mistakebook_storage_save(const MistakebookModel *model)
         }
     }
     if (fclose(file) != 0) ok = false;
-    if (ok) ok = rename(TEMP_PATH, CARD_PATH) == 0;
+    if (ok) ok = app_storage_replace_file(TEMP_PATH, CARD_PATH);
     if (!ok) {
         remove(TEMP_PATH);
         ESP_LOGW(TAG, "failed to save cards.csv");

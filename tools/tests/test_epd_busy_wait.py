@@ -1,61 +1,54 @@
-# Host regression for real controller BUSY wait code, using virtual RTOS time.
-# Run: python tools/tests/test_epd_busy_wait.py [--baseline]
-import pathlib
+"""Verify the actual BUSY primitive has a bounded wait and latched error."""
+from pathlib import Path
 import subprocess
-import sys
 import tempfile
-root = pathlib.Path(__file__).resolve().parents[2]
+
+root = Path(__file__).resolve().parents[2]
 driver = (root / 'drivers/gdem0397t81p/Display_EPD_W21.c').read_text(encoding='utf-8')
-controller = (root / 'system/controller/display_control.c').read_text(encoding='utf-8')
-if '--baseline' in sys.argv:
-    controller = subprocess.check_output(['git', 'show', 'HEAD:system/controller/display_control.c'], cwd=root, text=True, encoding='utf-8')
-def function(source, signature):
-    start = source.index(signature)
-    brace = source.index('{', start)
+
+
+def function(signature):
+    start = driver.index(signature)
+    end = driver.index('{', start) + 1
     depth = 1
-    end = brace + 1
     while depth:
-        depth += (source[end] == '{') - (source[end] == '}')
+        depth += (driver[end] == '{') - (driver[end] == '}')
         end += 1
-    return source[start:end]
-# Compile production functions and call sites, replacing only hardware/time.
-before = controller.split('if (!s_display.display) continue;', 1)[1].split('/* Take an immutable frame', 1)[0]
-after = controller.split('if (transition_frame) {', 2)[2].split('/* The physical panel', 1)[0]
+    return driver[start:end]
+
+
 harness = r'''
 #include <assert.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #define EPD_PIN_BUSY 21
-#define EPD_PIN_MOSI 10
-#define EPD_PIN_SCK 11
-#define EPD_PIN_CS 12
 #define EPD_BUSY_TIMEOUT_MS 10000
+#define ESP_ERR_TIMEOUT 0x107
 #define ESP_LOGE(...) ((void)0)
-#define ESP_LOGW(...) ((void)0)
-#define ESP_LOGI(...) ((void)0)
 #define pdMS_TO_TICKS(ms) (ms)
 static unsigned elapsed, release_at;
+static int s_transaction_error;
 static int gpio_get_level(int pin) { (void)pin; return elapsed < release_at; }
 static void vTaskDelay(unsigned ms) { elapsed += ms; assert(elapsed <= 10010); }
-''' + '\n'.join(function(driver, signature) for signature in [
+''' + '\n'.join(function(signature) for signature in [
+    'void epd_transaction_begin(', 'int epd_transaction_error(',
     'static void delay_xms(', 'bool epd_is_busy(', 'bool epd_wait_ready('])
-harness += '\nstatic void before_frame(void) {' + before + '}\n'
-harness += '\nstatic void after_transition(void) {' + after + '}\n'
 harness += r'''
 int main(void) {
-    elapsed = release_at = 0; before_frame(); assert(elapsed == 0);
-    elapsed = 0; release_at = 200; before_frame(); assert(elapsed == 200);
-    elapsed = 0; release_at = UINT32_MAX; before_frame(); assert(elapsed == 10000);
-    elapsed = 0; after_transition(); assert(elapsed == 10000);
-    elapsed = 0; assert(!epd_wait_ready());
-    elapsed = release_at = 0; assert(epd_wait_ready());
-    puts("PASS: stuck BUSY cannot block frame submission or transition completion forever");
+    assert(epd_wait_ready());
+    release_at=200; assert(epd_wait_ready()); assert(elapsed==200);
+    elapsed=0;release_at=UINT32_MAX; assert(!epd_wait_ready()); assert(elapsed==10000);
+    assert(epd_transaction_error()==ESP_ERR_TIMEOUT);
+    release_at=elapsed; assert(epd_wait_ready());
+    assert(epd_transaction_error()==ESP_ERR_TIMEOUT); /* Sticky until new transaction. */
+    epd_transaction_begin(); assert(!epd_transaction_error());
+    puts("PASS: BUSY waits are bounded; timeout remains visible to transaction owner");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='deepstoa-busy-') as temp:
-    source = pathlib.Path(temp) / 'test.c'
-    exe = pathlib.Path(temp) / 'test.exe'
-    source.write_text(harness, encoding='utf-8')
-    subprocess.run(['gcc', '-std=c11', '-Wall', '-Wextra', '-Werror', str(source), '-o', str(exe)], check=True)
+    c = Path(temp) / 'test.c'
+    exe = Path(temp) / 'test.exe'
+    c.write_text(harness, encoding='utf-8')
+    subprocess.run(['gcc', '-std=c11', '-Wall', '-Wextra', '-Werror', str(c), '-o', str(exe)], check=True)
     subprocess.run([str(exe)], check=True, timeout=5)

@@ -180,6 +180,7 @@ static lv_obj_t* build_study_page(AnkiApp* app, void* user_data) {
 
     // 正面
     lv_obj_t *lbl_front = lv_label_create(content);
+    lv_obj_set_style_text_font(lbl_front, LV_FONT_NORMAL, 0);
     lv_obj_set_width(lbl_front, LV_PCT(100)); 
     lv_label_set_long_mode(lbl_front, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_align(lbl_front, LV_TEXT_ALIGN_LEFT, 0); 
@@ -214,6 +215,7 @@ static lv_obj_t* build_study_page(AnkiApp* app, void* user_data) {
 
     // 反面文本
     lv_obj_t *lbl_answer = lv_label_create(content);
+    lv_obj_set_style_text_font(lbl_answer, LV_FONT_NORMAL, 0);
     lv_label_set_text(lbl_answer, payload->back);
     lv_obj_set_width(lbl_answer, LV_PCT(100));
     lv_label_set_long_mode(lbl_answer, LV_LABEL_LONG_WRAP);
@@ -227,6 +229,8 @@ static lv_obj_t* build_study_page(AnkiApp* app, void* user_data) {
     lv_obj_set_flex_flow(btn_rating, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(btn_rating, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_all(btn_rating, 0, 0);
+    lv_obj_set_style_pad_hor(btn_rating, 8, 0);
+    lv_obj_set_style_pad_column(btn_rating, 8, 0);
     lv_obj_set_style_border_width(btn_rating, 0, 0);
     study_ctx->btn_rating = btn_rating;
 
@@ -240,7 +244,10 @@ static lv_obj_t* build_study_page(AnkiApp* app, void* user_data) {
         ui_style_set_btn_secondary(btn);
         lv_obj_set_style_bg_color(btn, lv_color_hex(grayscale[i]), 0);
         lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
-        lv_obj_set_size(btn, LV_PCT(24), LV_PCT(90));
+        // Divide the remaining width after padding and gaps to prevent overflow.
+        lv_obj_set_size(btn, 0, LV_PCT(90));
+        lv_obj_set_style_min_width(btn, 0, 0);
+        lv_obj_set_flex_grow(btn, 1);
 
         lv_obj_t *lbl = lv_label_create(btn);
         lv_label_set_text(lbl, btn_txt[i]);

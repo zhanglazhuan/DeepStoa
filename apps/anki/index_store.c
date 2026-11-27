@@ -1,3 +1,4 @@
+#include "app_storage.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -144,13 +145,13 @@ static void legacy_key(char *key, size_t size, uint32_t deck_id, char kind)
 static size_t blob_size(const char *key)
 {
     struct fdb_blob blob;
-    fdb_kv_get_blob(&g_kvdb, key, fdb_blob_make(&blob, NULL, 0));
+    app_storage_get_blob("anki", key, fdb_blob_make(&blob, NULL, 0));
     return blob.saved.len;
 }
 
 static bool delete_if_present(const char *key)
 {
-    fdb_err_t err = fdb_kv_del(&g_kvdb, key);
+    fdb_err_t err = app_storage_del("anki", key);
     return err == FDB_NO_ERR || err == FDB_KV_NAME_ERR;
 }
 
@@ -164,7 +165,7 @@ static bool read_manifest(uint32_t deck_id, IndexManifest *manifest,
     if (!*exists) return true;
     if (len != sizeof(*manifest)) return false;
     struct fdb_blob blob;
-    if (fdb_kv_get_blob(&g_kvdb, key,
+    if (app_storage_get_blob("anki", key,
                         fdb_blob_make(&blob, manifest, sizeof(*manifest))) != len) {
         return false;
     }
@@ -184,7 +185,7 @@ static bool read_pending(uint32_t deck_id, PendingIndexSave *pending,
     if (!*exists) return true;
     if (len != sizeof(*pending)) return false;
     struct fdb_blob blob;
-    if (fdb_kv_get_blob(&g_kvdb, key,
+    if (app_storage_get_blob("anki", key,
                         fdb_blob_make(&blob, pending, len)) != len) return false;
     return pending->magic == INDEX_PENDING_MAGIC &&
            pending->version == 1 &&
@@ -208,7 +209,7 @@ static bool load_legacy(uint32_t deck_id, char kind, size_t item_size,
     void *data = malloc(len);
     if (!data) return false;
     struct fdb_blob blob;
-    if (fdb_kv_get_blob(&g_kvdb, key, fdb_blob_make(&blob, data, len)) != len) {
+    if (app_storage_get_blob("anki", key, fdb_blob_make(&blob, data, len)) != len) {
         free(data);
         return false;
     }
@@ -248,7 +249,7 @@ static bool load_index(uint32_t deck_id, char kind, size_t item_size,
         size_t bytes = entries * item_size;
         struct fdb_blob blob;
         if (blob_size(key) != bytes ||
-            fdb_kv_get_blob(&g_kvdb, key,
+            app_storage_get_blob("anki", key,
                             fdb_blob_make(&blob, data + offset * item_size,
                                           bytes)) != bytes) {
             ESP_LOGE(TAG, "missing/corrupt index part %s", key);
@@ -350,7 +351,7 @@ bool anki_index_save(uint32_t deck_id, const CardIndex *cards,
     char key[32];
     pending_key(key, sizeof(key), deck_id);
     struct fdb_blob blob;
-    fdb_err_t err = fdb_kv_set_blob(&g_kvdb, key,
+    fdb_err_t err = app_storage_set_blob("anki", key,
                                    fdb_blob_make(&blob, &pending,
                                                  sizeof(pending)));
     if (err != FDB_NO_ERR) {
@@ -367,7 +368,7 @@ bool anki_index_save(uint32_t deck_id, const CardIndex *cards,
         unsigned entries = count - offset;
         if (entries > ANKI_INDEX_PART_CARDS) entries = ANKI_INDEX_PART_CARDS;
         part_key(key, sizeof(key), deck_id, 'S', slot, part);
-        err = fdb_kv_set_blob(&g_kvdb, key,
+        err = app_storage_set_blob("anki", key,
                 fdb_blob_make(&blob, sources + offset,
                               entries * sizeof(*sources)));
         if (err != FDB_NO_ERR) {
@@ -375,7 +376,7 @@ bool anki_index_save(uint32_t deck_id, const CardIndex *cards,
             return false;
         }
         part_key(key, sizeof(key), deck_id, 'C', slot, part);
-        err = fdb_kv_set_blob(&g_kvdb, key,
+        err = app_storage_set_blob("anki", key,
                 fdb_blob_make(&blob, cards + offset,
                               entries * sizeof(*cards)));
         if (err != FDB_NO_ERR) {
@@ -391,7 +392,7 @@ bool anki_index_save(uint32_t deck_id, const CardIndex *cards,
         .slot = slot,
     };
     manifest_key(key, sizeof(key), deck_id);
-    err = fdb_kv_set_blob(&g_kvdb, key,
+    err = app_storage_set_blob("anki", key,
                                    fdb_blob_make(&blob, &next, sizeof(next)));
     if (err != FDB_NO_ERR) {
         s_last_write_full = err == FDB_SAVED_FULL;
@@ -440,7 +441,7 @@ bool anki_index_update_card(const CardIndex *card)
         char key[32];
         legacy_key(key, sizeof(key), card->deck_id, 'C');
         struct fdb_blob blob;
-        bool ok = found && fdb_kv_set_blob(&g_kvdb, key,
+        bool ok = found && app_storage_set_blob("anki", key,
             fdb_blob_make(&blob, cards, count * sizeof(*cards))) == FDB_NO_ERR;
         free(cards);
         return ok;
@@ -466,7 +467,7 @@ bool anki_index_update_card(const CardIndex *card)
         if (entries > ANKI_INDEX_PART_CARDS) entries = ANKI_INDEX_PART_CARDS;
         size_t len = entries * sizeof(*part_cards);
         struct fdb_blob blob;
-        if (fdb_kv_get_blob(&g_kvdb, key,
+        if (app_storage_get_blob("anki", key,
                             fdb_blob_make(&blob, part_cards, len)) != len) {
             free(part_cards);
             return false;
@@ -474,7 +475,7 @@ bool anki_index_update_card(const CardIndex *card)
         for (unsigned i = 0; i < entries; i++) {
             if (part_cards[i].card_id != card->card_id) continue;
             part_cards[i] = *card;
-            bool saved = fdb_kv_set_blob(&g_kvdb, key,
+            bool saved = app_storage_set_blob("anki", key,
                 fdb_blob_make(&blob, part_cards, len)) == FDB_NO_ERR;
             free(part_cards);
             return saved;

@@ -22,8 +22,10 @@ bool pomodoro_model_sync(PomodoroModel *model)
     if (!model) return false;
     pomodoro_state_t state = pomodoro_service_state();
     uint32_t remaining = pomodoro_service_remaining_s();
-    bool changed = model->state != state || model->remaining_s != remaining;
+    bool is_break = pomodoro_service_is_break();
+    bool changed = model->state != state || model->remaining_s != remaining || model->is_break != is_break;
     model->state = state;
     model->remaining_s = remaining;
+    model->is_break = is_break;
     return changed;
 }

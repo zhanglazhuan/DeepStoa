@@ -1,3 +1,4 @@
+#include "app_storage.h"
 #include <string.h>
 #include <time.h>
 
@@ -54,7 +55,7 @@ static bool s_dirty_meta;
 static void flush_timer_cb(lv_timer_t *t)
 {
     todolist_storage_flush();
-    lv_timer_pause(t);   /* 没有脏数据就不要再醒来 */
+    if (!s_dirty_todo && !s_dirty_done && !s_dirty_meta) lv_timer_pause(t);
 }
 
 static void request_flush(void)
@@ -76,22 +77,22 @@ static void write_format_tag(void)
         .task_size = (uint16_t)sizeof(todolist_task_t),
     };
     struct fdb_blob blob;
-    fdb_kv_set_blob(&g_kvdb, KV_FMT, fdb_blob_make(&blob, &fmt, sizeof(fmt)));
+    app_storage_set_blob("todolist", KV_FMT, fdb_blob_make(&blob, &fmt, sizeof(fmt)));
 }
 
-static void write_list(const char *key, const todolist_task_t *tasks, uint8_t count)
+static bool write_list(const char *key, const todolist_task_t *tasks, uint8_t count)
 {
     struct fdb_blob blob;
     size_t len = (size_t)count * sizeof(todolist_task_t);
     if (len > 0) {
-        fdb_kv_set_blob(&g_kvdb, key, fdb_blob_make(&blob, (void *)tasks, len));
+        return app_storage_set_blob("todolist", key, fdb_blob_make(&blob, (void *)tasks, len)) == FDB_NO_ERR;
     } else {
         /* 数组空了就删 Key，回收 Flash 空间 */
-        fdb_kv_del(&g_kvdb, key);
+        return app_storage_del("todolist", key) == FDB_NO_ERR;
     }
 }
 
-static void write_meta(const TodoListModel *model)
+static bool write_meta(const TodoListModel *model)
 {
     todolist_meta_t meta = {
         .magic           = TODOLIST_STORAGE_MAGIC,
@@ -102,7 +103,7 @@ static void write_meta(const TodoListModel *model)
         .run_started_at  = model->run_started_at,
     };
     struct fdb_blob blob;
-    fdb_kv_set_blob(&g_kvdb, KV_META, fdb_blob_make(&blob, &meta, sizeof(meta)));
+    return app_storage_set_blob("todolist", KV_META, fdb_blob_make(&blob, &meta, sizeof(meta))) == FDB_NO_ERR;
 }
 
 void todolist_storage_flush(void)
@@ -111,16 +112,13 @@ void todolist_storage_flush(void)
     if (!s_dirty_todo && !s_dirty_done && !s_dirty_meta) return;
 
     if (s_dirty_todo) {
-        write_list(KV_TODOS, s_model->todo_tasks, s_model->todo_task_count);
-        s_dirty_todo = false;
+        s_dirty_todo = !write_list(KV_TODOS, s_model->todo_tasks, s_model->todo_task_count);
     }
     if (s_dirty_done) {
-        write_list(KV_DONES, s_model->done_tasks, s_model->done_task_count);
-        s_dirty_done = false;
+        s_dirty_done = !write_list(KV_DONES, s_model->done_tasks, s_model->done_task_count);
     }
     if (s_dirty_meta) {
-        write_meta(s_model);
-        s_dirty_meta = false;
+        s_dirty_meta = !write_meta(s_model);
     }
     ESP_LOGD(TAG, "flushed");
 }
@@ -153,7 +151,7 @@ static bool storage_format_is_compatible(void)
 {
     todolist_format_t fmt = {0};
     struct fdb_blob blob;
-    size_t len = fdb_kv_get_blob(&g_kvdb, KV_FMT,
+    size_t len = app_storage_get_blob("todolist", KV_FMT,
                                  fdb_blob_make(&blob, &fmt, sizeof(fmt)));
 
     if (len != sizeof(fmt) || fmt.magic != TODOLIST_STORAGE_MAGIC) {
@@ -171,8 +169,8 @@ static bool storage_format_is_compatible(void)
                  TODOLIST_STORAGE_VERSION, (unsigned)sizeof(todolist_task_t));
         /* 以后如果需要保留用户数据，迁移分支加在这里。
          * 现在宁可丢列表也不能把脏数据当任务加载出来。 */
-        fdb_kv_del(&g_kvdb, KV_TODOS);
-        fdb_kv_del(&g_kvdb, KV_DONES);
+        app_storage_del("todolist", KV_TODOS);
+        app_storage_del("todolist", KV_DONES);
         write_format_tag();
         return false;
     }
@@ -182,13 +180,13 @@ static bool storage_format_is_compatible(void)
 static uint8_t load_list(const char *key, todolist_task_t *dst)
 {
     struct fdb_blob blob;
-    size_t read_len = fdb_kv_get_blob(&g_kvdb, key,
+    size_t read_len = app_storage_get_blob("todolist", key,
         fdb_blob_make(&blob, dst, sizeof(todolist_task_t) * TODOLIST_MAX_TASKS));
 
     if (read_len == 0) return 0;
     if (read_len % sizeof(todolist_task_t) != 0) {
         ESP_LOGE(TAG, "%s: %u bytes is not a whole number of tasks — dropping", key, (unsigned)read_len);
-        fdb_kv_del(&g_kvdb, key);
+        app_storage_del("todolist", key);
         return 0;
     }
     size_t count = read_len / sizeof(todolist_task_t);
@@ -200,7 +198,7 @@ static void load_meta(TodoListModel* model)
 {
     todolist_meta_t meta = {0};
     struct fdb_blob blob;
-    size_t len = fdb_kv_get_blob(&g_kvdb, KV_META, fdb_blob_make(&blob, &meta, sizeof(meta)));
+    size_t len = app_storage_get_blob("todolist", KV_META, fdb_blob_make(&blob, &meta, sizeof(meta)));
 
     if (len == sizeof(meta) && meta.magic == TODOLIST_STORAGE_MAGIC) {
         model->_id_generator  = meta.id_generator;
@@ -211,7 +209,7 @@ static void load_meta(TodoListModel* model)
 
     /* v0 迁移：{id_generator, active_task_id} 两个裸字段 */
     todolist_meta_v0_t v0 = {0};
-    len = fdb_kv_get_blob(&g_kvdb, KV_META, fdb_blob_make(&blob, &v0, sizeof(v0)));
+    len = app_storage_get_blob("todolist", KV_META, fdb_blob_make(&blob, &v0, sizeof(v0)));
     if (len == sizeof(v0)) {
         ESP_LOGI(TAG, "migrating v0 meta");
         model->_id_generator  = v0.id_generator;
@@ -272,7 +270,7 @@ bool todolist_app_factory_reset(void) {
         .pre_alert_min = 2,
     };
 
-    fdb_err_t err = fdb_kv_set_blob(&g_kvdb, "app_cfg", fdb_blob_make(&blob, &default_cfg, sizeof(todolist_config_t)));
+    fdb_err_t err = app_storage_set_blob("todolist", "app_cfg", fdb_blob_make(&blob, &default_cfg, sizeof(todolist_config_t)));
 
     write_format_tag();
 
@@ -285,7 +283,7 @@ bool todolist_app_factory_reset(void) {
     tutorial_done_tasks[0].estimate_s = 1500;
     tutorial_done_tasks[0].elapsed_s = 1500; // 模拟已完成 25 分钟
 
-    fdb_kv_set_blob(&g_kvdb, KV_DONES, fdb_blob_make(&blob, tutorial_done_tasks, sizeof(tutorial_done_tasks)));
+    app_storage_set_blob("todolist", KV_DONES, fdb_blob_make(&blob, tutorial_done_tasks, sizeof(tutorial_done_tasks)));
 
     // 3. 构建并写入教程待办任务 (Key: "td_todos")
     todolist_task_t tutorial_tasks[4];
@@ -306,7 +304,7 @@ bool todolist_app_factory_reset(void) {
         tutorial_tasks[i].estimate_s = 1500;
         tutorial_tasks[i].elapsed_s = 0;
     }
-    fdb_kv_set_blob(&g_kvdb, KV_TODOS, fdb_blob_make(&blob, tutorial_tasks, sizeof(tutorial_tasks)));
+    app_storage_set_blob("todolist", KV_TODOS, fdb_blob_make(&blob, tutorial_tasks, sizeof(tutorial_tasks)));
 
     // 4. 重置并写入系统元数据游标 (Key: "td_meta")
     todolist_meta_t meta = {
@@ -316,7 +314,7 @@ bool todolist_app_factory_reset(void) {
         .active_task_id = 0,   // 清除正在进行的任务状态
         .run_started_at = 0,
     };
-    fdb_kv_set_blob(&g_kvdb, KV_META, fdb_blob_make(&blob, &meta, sizeof(meta)));
+    app_storage_set_blob("todolist", KV_META, fdb_blob_make(&blob, &meta, sizeof(meta)));
 
     /* 这里绝对不能把内存里的数组 sync 回 Flash —— 那是用旧数据盖掉刚写好的出厂数据，
      * 内存为空时还会走 fdb_kv_del() 分支把出厂数据直接删掉。

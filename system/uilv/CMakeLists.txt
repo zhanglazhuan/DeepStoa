@@ -49,6 +49,7 @@ idf_component_register(
         lvgl
         time
         audio
+        battery
         controller
         events
         logs

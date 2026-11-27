@@ -1,3 +1,4 @@
+#include "app_storage.h"
 /**
  * @file alarm_service.c
  * @brief 系统级闹钟与倒计时服务实现，见 alarm_service.h。
@@ -54,8 +55,8 @@ static struct {
 static void save_list(void)
 {
     struct fdb_blob blob;
-    fdb_kv_set_blob(&g_kvdb, KEY_COUNT, fdb_blob_make(&blob, &s_alarm_ctx.count, sizeof(s_alarm_ctx.count)));
-    fdb_kv_set_blob(&g_kvdb, KEY_LIST,  fdb_blob_make(&blob, s_alarm_ctx.alarms, sizeof(s_alarm_ctx.alarms)));
+    app_storage_set_blob("clock", KEY_COUNT, fdb_blob_make(&blob, &s_alarm_ctx.count, sizeof(s_alarm_ctx.count)));
+    app_storage_set_blob("clock", KEY_LIST,  fdb_blob_make(&blob, s_alarm_ctx.alarms, sizeof(s_alarm_ctx.alarms)));
 }
 
 /** 开关位图：bit i = 第 i 条闹钟是否启用。 */
@@ -66,19 +67,19 @@ static void save_enabled(void)
         if (s_alarm_ctx.alarms[i].enabled) bits |= (1u << i);
     }
     struct fdb_blob blob;
-    fdb_kv_set_blob(&g_kvdb, KEY_ENABLED, fdb_blob_make(&blob, &bits, sizeof(bits)));
+    app_storage_set_blob("clock", KEY_ENABLED, fdb_blob_make(&blob, &bits, sizeof(bits)));
 }
 
 static void save_presets(void)
 {
     struct fdb_blob blob;
-    fdb_kv_set_blob(&g_kvdb, KEY_PRESETS, fdb_blob_make(&blob, s_alarm_ctx.presets, sizeof(s_alarm_ctx.presets)));
+    app_storage_set_blob("clock", KEY_PRESETS, fdb_blob_make(&blob, s_alarm_ctx.presets, sizeof(s_alarm_ctx.presets)));
 }
 
 static void save_timer_duration(void)
 {
     struct fdb_blob blob;
-    fdb_err_t err = fdb_kv_set_blob(&g_kvdb, KEY_TIMER_SECONDS,
+    fdb_err_t err = app_storage_set_blob("clock", KEY_TIMER_SECONDS,
         fdb_blob_make(&blob, &s_alarm_ctx.timer.set_seconds,
                       sizeof(s_alarm_ctx.timer.set_seconds)));
     if (err != FDB_NO_ERR) {
@@ -147,7 +148,7 @@ static void load(void)
 {
     struct fdb_blob blob;
 
-    size_t n = fdb_kv_get_blob(&g_kvdb, KEY_COUNT,
+    size_t n = app_storage_get_blob("clock", KEY_COUNT,
                                fdb_blob_make(&blob, &s_alarm_ctx.count, sizeof(s_alarm_ctx.count)));
     if (n != sizeof(s_alarm_ctx.count)) {
         ESP_LOGW(TAG, "no saved alarms, writing defaults");
@@ -155,11 +156,11 @@ static void load(void)
         return;
     }
 
-    fdb_kv_get_blob(&g_kvdb, KEY_LIST,    fdb_blob_make(&blob, s_alarm_ctx.alarms,  sizeof(s_alarm_ctx.alarms)));
-    fdb_kv_get_blob(&g_kvdb, KEY_PRESETS, fdb_blob_make(&blob, s_alarm_ctx.presets, sizeof(s_alarm_ctx.presets)));
+    app_storage_get_blob("clock", KEY_LIST,    fdb_blob_make(&blob, s_alarm_ctx.alarms,  sizeof(s_alarm_ctx.alarms)));
+    app_storage_get_blob("clock", KEY_PRESETS, fdb_blob_make(&blob, s_alarm_ctx.presets, sizeof(s_alarm_ctx.presets)));
 
     uint32_t bits = 0;
-    if (fdb_kv_get_blob(&g_kvdb, KEY_ENABLED,
+    if (app_storage_get_blob("clock", KEY_ENABLED,
                         fdb_blob_make(&blob, &bits, sizeof(bits))) == sizeof(bits)) {
         for (uint8_t i = 0; i < ALARM_MAX_COUNT && i < 32; i++) {
             s_alarm_ctx.alarms[i].enabled = (bits & (1u << i)) != 0;
@@ -463,7 +464,7 @@ void alarm_service_init(void)
      * Older firmware has no timer key; fall back to 25 minutes. */
     uint32_t seconds = DEFAULT_TIMER_SECONDS;
     struct fdb_blob blob;
-    size_t n = fdb_kv_get_blob(&g_kvdb, KEY_TIMER_SECONDS,
+    size_t n = app_storage_get_blob("clock", KEY_TIMER_SECONDS,
         fdb_blob_make(&blob, &seconds, sizeof(seconds)));
     if (n != sizeof(seconds) || seconds > 999U * 60U) {
         seconds = DEFAULT_TIMER_SECONDS;

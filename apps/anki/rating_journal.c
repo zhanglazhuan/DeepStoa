@@ -1,3 +1,4 @@
+#include "app_storage.h"
 #include <string.h>
 
 #include "esp_log.h"
@@ -26,7 +27,7 @@ bool anki_storage_rating_begin(const CardIndex *previous_card,
     if (!previous_card || !previous_schedule || previous_card->card_id == 0 ||
         previous_card->card_id != previous_schedule->card_id) return false;
     struct fdb_blob blob;
-    fdb_kv_get_blob(&g_kvdb, ANKI_RATING_JOURNAL_KEY,
+    app_storage_get_blob("anki", ANKI_RATING_JOURNAL_KEY,
                     fdb_blob_make(&blob, NULL, 0));
     if (blob.saved.len != 0) return false;
     anki_rating_journal_t journal = {
@@ -36,7 +37,7 @@ bool anki_storage_rating_begin(const CardIndex *previous_card,
         .previous_card = *previous_card,
         .previous_schedule = *previous_schedule,
     };
-    return fdb_kv_set_blob(&g_kvdb, ANKI_RATING_JOURNAL_KEY,
+    return app_storage_set_blob("anki", ANKI_RATING_JOURNAL_KEY,
                            fdb_blob_make(&blob, &journal,
                                          sizeof(journal))) == FDB_NO_ERR;
 }
@@ -44,21 +45,21 @@ bool anki_storage_rating_begin(const CardIndex *previous_card,
 bool anki_storage_rating_finish(void)
 {
     struct fdb_blob blob;
-    fdb_kv_get_blob(&g_kvdb, ANKI_RATING_JOURNAL_KEY,
+    app_storage_get_blob("anki", ANKI_RATING_JOURNAL_KEY,
                     fdb_blob_make(&blob, NULL, 0));
     return blob.saved.len == 0 ||
-           fdb_kv_del(&g_kvdb, ANKI_RATING_JOURNAL_KEY) == FDB_NO_ERR;
+           app_storage_del("anki", ANKI_RATING_JOURNAL_KEY) == FDB_NO_ERR;
 }
 
 bool anki_storage_rating_recover(void)
 {
     struct fdb_blob blob;
-    fdb_kv_get_blob(&g_kvdb, ANKI_RATING_JOURNAL_KEY,
+    app_storage_get_blob("anki", ANKI_RATING_JOURNAL_KEY,
                     fdb_blob_make(&blob, NULL, 0));
     if (blob.saved.len == 0) return true;
     if (blob.saved.len != sizeof(anki_rating_journal_t)) return false;
     anki_rating_journal_t journal;
-    if (fdb_kv_get_blob(&g_kvdb, ANKI_RATING_JOURNAL_KEY,
+    if (app_storage_get_blob("anki", ANKI_RATING_JOURNAL_KEY,
                         fdb_blob_make(&blob, &journal,
                                       sizeof(journal))) != sizeof(journal) ||
         journal.magic != ANKI_RATING_JOURNAL_MAGIC ||

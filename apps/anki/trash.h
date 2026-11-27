@@ -7,7 +7,7 @@
 
 #include "model.h"
 
-#define ANKI_TRASH_ROOT "/sdcard/anki/.trash"
+#define ANKI_TRASH_ROOT "/sdcard/.deepstoa/anki/.trash"
 #define ANKI_TRASH_RETENTION_DAYS 30U
 
 typedef struct {

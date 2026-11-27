@@ -16,7 +16,7 @@ extern "C" {
 #endif
 
 /* 固定的音乐目录。SD 卡挂载点也用同一个前缀，切真实数据时路径不用改。 */
-#define PLAYER_MUSIC_DIR   "/sdcard/music"
+#define PLAYER_MUSIC_DIR   "/sdcard/.deepstoa/player/music"
 
 #define PLAYER_MAX_TRACKS   64
 #define PLAYER_TITLE_MAX    64

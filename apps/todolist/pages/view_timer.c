@@ -292,19 +292,14 @@ void todolist_view_timer_set_running(bool running) {
     if (strcmp(lv_label_get_text(lbl), text) == 0) return;
     lv_label_set_text(lbl, text);
 
-    /* The display whitelist is frame-wide, not per object. Include the final
-     * countdown and the button together; the next running tick narrows it
-     * back to the countdown. Paused values produce no further invalidation. */
-    lv_obj_update_layout(timer_ctx->zone_countdown);
-    lv_area_t area, button;
-    lv_obj_get_coords(timer_ctx->zone_countdown, &area);
-    lv_obj_get_coords(timer_ctx->start_pause_btn, &button);
-    area.x1 = LV_MIN(area.x1, button.x1);
-    area.y1 = LV_MIN(area.y1, button.y1);
-    area.x2 = LV_MAX(area.x2, button.x2);
-    area.y2 = LV_MAX(area.y2, button.y2);
-    epd_region_flush_area(&area);
-    lv_obj_invalidate(timer_ctx->start_pause_btn);
+    if (running) {
+        /* Establish the entire resumed UI before narrowing to countdown. */
+        epd_region_begin_focus(lv_screen_active(), timer_ctx->zone_countdown);
+    } else {
+        /* Partial, FAST and FAST + deep sleep all faded in hardware tests.
+         * Only CLEAN has held this paused image reliably so far. */
+        epd_region_end_full();
+    }
 }
 
 void todolist_view_timer_init(TodoListView* v) {

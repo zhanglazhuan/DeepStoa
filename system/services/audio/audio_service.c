@@ -1,3 +1,4 @@
+#include "app_storage.h"
 #include <string.h>
 #include <stdlib.h>
 #include <lvgl.h>
@@ -107,7 +108,7 @@ static void store_save(void)
     memcpy(blob.queue, s_queue, sizeof(blob.queue));
 
     struct fdb_blob b;
-    fdb_err_t err = fdb_kv_set_blob(&g_kvdb, KV_AUDIO_STATE,
+    fdb_err_t err = app_storage_set_blob("player", KV_AUDIO_STATE,
                                     fdb_blob_make(&b, &blob, sizeof(blob)));
     if (err != FDB_NO_ERR) {
         ESP_LOGE(TAG, "checkpoint failed: %d", (int)err);
@@ -123,7 +124,7 @@ static void store_load(void)
     memset(&blob, 0, sizeof(blob));
 
     struct fdb_blob b;
-    size_t read = fdb_kv_get_blob(&g_kvdb, KV_AUDIO_STATE,
+    size_t read = app_storage_get_blob("player", KV_AUDIO_STATE,
                                   fdb_blob_make(&b, &blob, sizeof(blob)));
     if (read != sizeof(blob) || blob.version != AUDIO_STORE_VERSION) {
         ESP_LOGI(TAG, "no saved session (first run or format change)");

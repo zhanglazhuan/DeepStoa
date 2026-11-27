@@ -21,7 +21,7 @@ typedef struct {
     wallpaper_mode_t mode;             // 当前壁纸模式
     uint32_t idle_timeout_s;       // 无操作多少秒后进入锁屏
     uint32_t slide_interval_s;     // PPT 轮播切换频率（秒）
-    char img_folder_path[WALLPAPER_PATH_MAX]; // 壁纸文件夹路径 (例如 "A:/wallpapers")
+    char img_folder_path[WALLPAPER_PATH_MAX]; // 壁纸文件夹路径 (例如 "/sdcard/.deepstoa/wallpaper/images")
     char text_file_path[WALLPAPER_PATH_MAX];
 } wallpaper_config_t;
 

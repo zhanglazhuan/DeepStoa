@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdatomic.h>
 #include <time.h>
 #include <sys/time.h>
 
@@ -18,6 +19,8 @@
 #include "freertos/FreeRTOS.h"
 
 static const char *TAG = "time_svc";
+/* SNTP runs on lwIP's thread. Only the LVGL timer may notify UI listeners. */
+static atomic_bool s_tick_pending;
 
 /* NVS：时区和格式由本服务独占持久化，Settings 只是调用方。
  * 放 NVS 而不是 FlashDB，是因为本服务在 app 之前就要用到这两个值。 */
@@ -145,17 +148,9 @@ static void fire_tick(int hour, int minute)
     app_event_fire(APP_EVENT_CLOCK_TICK, &data);
 }
 
-static void fire_immediate_tick(void)
+static void request_tick(void)
 {
-    uint32_t epoch;
-    if (!service_epoch(&epoch)) {
-        fire_tick(0, 0);
-        return;
-    }
-    time_t now = (time_t)epoch;
-    struct tm tm;
-    localtime_r(&now, &tm);
-    fire_tick(hour_in_display_format(tm.tm_hour), tm.tm_min);
+    atomic_store(&s_tick_pending, true);
 }
 
 static void apply_timezone(void)
@@ -212,7 +207,7 @@ static void on_sntp_sync(struct timeval *tv)
             ? TIME_STATE_ESTIMATED : TIME_STATE_INVALID;
         portEXIT_CRITICAL(&s_time_ctx.time_lock);
         ESP_LOGE(TAG, "SNTP time is behind persisted application time");
-        fire_immediate_tick();
+        request_tick();
         return;
     }
     s_time_ctx.synced = true;
@@ -236,9 +231,9 @@ static void on_sntp_sync(struct timeval *tv)
         ESP_LOGW(TAG, "SNTP synced, but RTC write-back failed");
     }
 
-    /* 第一次对上时，时间可能跳很远 —— 立刻广播一次，让状态栏和闹钟服务
-     * 不用等到下一个整分才发现时间变了。 */
-    fire_immediate_tick();
+    /* Dispatch on the next UI timer tick (within one second), never from
+     * lwIP: clock listeners can update LVGL objects and alarm dialogs. */
+    request_tick();
 }
 
 /* ── 1 秒定时器：按分钟发 tick ────────────────────────────────────────── */
@@ -246,10 +241,11 @@ static void on_sntp_sync(struct timeval *tv)
 static void tick_cb(lv_timer_t *t)
 {
     (void)t;
+    bool force = atomic_exchange(&s_tick_pending, false);
 
     uint32_t epoch;
     if (!service_epoch(&epoch)) {
-        if (s_time_ctx.last_fired_minute != -2) {
+        if (force || s_time_ctx.last_fired_minute != -2) {
             s_time_ctx.last_fired_minute = -2;
             fire_tick(0, 0);
         }
@@ -259,7 +255,7 @@ static void tick_cb(lv_timer_t *t)
     struct tm tm;
     localtime_r(&now, &tm);
 
-    if (tm.tm_min == s_time_ctx.last_fired_minute) return;   /* 同一分钟内不重复发 */
+    if (!force && tm.tm_min == s_time_ctx.last_fired_minute) return;
     s_time_ctx.last_fired_minute = tm.tm_min;
 
     fire_tick(hour_in_display_format(tm.tm_hour), tm.tm_min);
@@ -330,7 +326,7 @@ void time_service_set_timezone_posix(const char *posix_tz)
     apply_timezone();
     flash_set_str(TS_NS, KEY_TZ_POSIX, s_time_ctx.tz);
     s_time_ctx.last_fired_minute = -1;      /* 时区变了，分钟数可能没变但显示要刷新 */
-    fire_immediate_tick();
+    request_tick();
     ESP_LOGI(TAG, "Timezone -> %s", s_time_ctx.tz);
 }
 
@@ -339,7 +335,7 @@ void time_service_set_format_24h(bool fmt24)
     s_time_ctx.fmt24 = fmt24;
     flash_set_bool(TS_NS, KEY_FMT24, fmt24);
     s_time_ctx.last_fired_minute = -1;
-    fire_immediate_tick();
+    request_tick();
     ESP_LOGI(TAG, "Format -> %s", fmt24 ? "24h" : "12h");
 }
 
@@ -447,7 +443,7 @@ bool time_service_set_manual(uint32_t epoch)
     portEXIT_CRITICAL(&s_time_ctx.time_lock);
     bool persisted = persist_anchor();
     s_time_ctx.last_fired_minute = -1;
-    fire_immediate_tick();
+    request_tick();
     ESP_LOGI(TAG, "Time set manually — epoch=%u", (unsigned)epoch);
     return persisted;
 }

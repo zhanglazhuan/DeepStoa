@@ -1,0 +1,20 @@
+menu "DeepStoa display"
+
+config DEEPSTOA_EPD_WINDOW_UPDATES
+    bool "Enable panel window updates"
+    default y
+    help
+        Use bounded partial windows for changed regions such as the clock.
+        This requires panel/OTP waveform qualification on the production panel.
+        Disable to fall back to whole-frame monochrome updates.
+
+config DEEPSTOA_EPD_REQUIRE_QUALIFIED_WINDOWS
+    bool "Require optically qualified panel window updates"
+    default n
+    help
+        Reject window plans until the board profile records optical window
+        qualification. Enable for production qualification builds. With the
+        current unqualified profile, updates fall back to whole-frame mono.
+        This is separate from whether the driver implements RAM windows.
+
+endmenu

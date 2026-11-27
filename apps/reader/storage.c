@@ -1,3 +1,4 @@
+#include "app_storage.h"
 #include "storage.h"
 #include "model.h"
 
@@ -14,8 +15,8 @@
 #include "flash_control.h"
 #include "fs_control.h"
 
-#define BOOK_DIR "/sdcard/books"
-#define POSITION_DIR "/sdcard/bookmarks/reader_progress"
+#define BOOK_DIR "/sdcard/.deepstoa/reader/books"
+#define POSITION_DIR "/sdcard/.deepstoa/reader/progress"
 
 static const char *TAG = "reader_storage";
 extern struct fdb_kvdb g_kvdb;
@@ -45,11 +46,11 @@ void reader_storage_load_config(ReaderAppConfig *cfg)
 {
     struct fdb_blob blob;
     memset(cfg, 0, sizeof(*cfg));
-    size_t n = fdb_kv_get_blob(&g_kvdb, CONFIG_KV_KEY,
+    size_t n = app_storage_get_blob("reader", CONFIG_KV_KEY,
                                fdb_blob_make(&blob, cfg, sizeof(*cfg)));
     if (n != sizeof(*cfg)) {
         reader_app_factory_reset();
-        fdb_kv_get_blob(&g_kvdb, CONFIG_KV_KEY,
+        app_storage_get_blob("reader", CONFIG_KV_KEY,
                         fdb_blob_make(&blob, cfg, sizeof(*cfg)));
     }
     if (cfg->font_size_level > 2) cfg->font_size_level = 1;
@@ -60,7 +61,7 @@ void reader_storage_load_config(ReaderAppConfig *cfg)
 void reader_storage_save_config(const ReaderAppConfig *cfg)
 {
     struct fdb_blob blob;
-    if (fdb_kv_set_blob(&g_kvdb, CONFIG_KV_KEY,
+    if (app_storage_set_blob("reader", CONFIG_KV_KEY,
                         fdb_blob_make(&blob, (void *)cfg, sizeof(*cfg))) != FDB_NO_ERR) {
         ESP_LOGW(TAG, "reader preferences could not be saved");
     }
@@ -112,6 +113,16 @@ uint32_t reader_storage_load_position(const char *book_path)
     char path[128];
     position_path(book_path, path, sizeof(path));
     FILE *file = fopen(path, "r");
+    if (!file && !strncmp(book_path, BOOK_DIR "/", strlen(BOOK_DIR "/"))) {
+        char old_book[320];
+        snprintf(old_book, sizeof(old_book), "/sdcard/books/%s", book_path + strlen(BOOK_DIR "/"));
+        uint32_t hash = 2166136261U;
+        for (const unsigned char *p = (const unsigned char *)old_book; *p; ++p) {
+            hash ^= *p; hash *= 16777619U;
+        }
+        snprintf(path, sizeof(path), "/sdcard/bookmarks/reader_progress/%08lx.pos", (unsigned long)hash);
+        file = fopen(path, "r"); // read-only legacy progress
+    }
     if (!file) return 0;
     uint32_t page = 0;
     unsigned long value = 0;
@@ -124,8 +135,7 @@ uint32_t reader_storage_load_position(const char *book_path)
 void reader_storage_save_position(const char *book_path, uint32_t page)
 {
     if (!fs_control_is_mounted()) return;
-    if (mkdir("/sdcard/bookmarks", 0775) != 0 && errno != EEXIST) return;
-    if (mkdir(POSITION_DIR, 0775) != 0 && errno != EEXIST) return;
+    if (!app_storage_ensure_dir("reader", "progress")) return;
     char path[128], temp[136];
     position_path(book_path, path, sizeof(path));
     snprintf(temp, sizeof(temp), "%s.tmp", path);
@@ -133,5 +143,5 @@ void reader_storage_save_position(const char *book_path, uint32_t page)
     if (!file) return;
     bool ok = fprintf(file, "%lu\n", (unsigned long)page) > 0;
     if (fclose(file) != 0) ok = false;
-    if (!ok || rename(temp, path) != 0) unlink(temp);
+    if (!ok || !app_storage_replace_file(temp, path)) unlink(temp);
 }
