@@ -1,4 +1,4 @@
-// Timer tab: construction, display updates, and partial-refresh lifetime.
+// Timer tab: construction and changed-value updates with automatic frame diff.
 #include <stdio.h>
 #include <string.h>
 #include <lvgl.h>
@@ -7,7 +7,6 @@
 #include "../controller.h"
 #include "../model.h"
 #include "../view.h"
-#include "lv_epd_region.h"
 #include "view_timer.h"
 
 /** 建立和刷新快捷时长时使用同一套文案。 */
@@ -19,7 +18,7 @@ void clock_view_timer_duration_text(uint16_t minutes, char *buf, size_t len)
 
 /* ── Timer tab ───────────────────────────────────────────────── */
 
-/** Timer 页销毁：停掉刷新定时器并解除局部刷新窗口。
+/** Timer 页销毁：停掉刷新定时器并清理显示缓存。
  *  计时本身在 system/services/alarm 里继续跑 —— 这里只是不再画了。 */
 static void timer_tab_delete_cb(lv_event_t *e)
 {
@@ -89,8 +88,7 @@ lv_obj_t *clock_view_timer_build(lv_obj_t *tab_content, ClockApp *app)
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_scrollbar_mode(tab_content, LV_SCROLLBAR_MODE_OFF);
 
-    /* ── 主角区：大号数字 + 一行说明 ──
-     * 单独包一层，局部刷新窗口就钉在这块上（见 clock_view_refresh_timer）。 */
+    /* Layout container only; the panel refresh bounds come from pixel diffs. */
     lv_obj_t *hero = lv_obj_create(tab_content);
     lv_obj_remove_style_all(hero);
     lv_obj_set_width(hero, LV_PCT(100));
@@ -103,8 +101,7 @@ lv_obj_t *clock_view_timer_build(lv_obj_t *tab_content, ClockApp *app)
     ctx->hero_box = hero;
 
     ctx->hero_label = lv_label_create(hero);
-    /* 固定整宽 + 居中：epd_region_begin_focus() 只在开始时钉一次窗口，
-     * label 宽度要是随文本长短变（"25 min" -> "9 min"），窗口就框错了。 */
+    /* Keep alignment stable as the remaining-time text changes width. */
     lv_obj_set_width(ctx->hero_label, LV_PCT(100));
     lv_obj_set_style_text_align(ctx->hero_label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_font(ctx->hero_label, LV_FONT_LARGE, 0);
@@ -130,7 +127,6 @@ lv_obj_t *clock_view_timer_build(lv_obj_t *tab_content, ClockApp *app)
     ctx->last_text[0]    = '\0';
     ctx->last_caption[0] = '\0';
     ctx->last_bar_pct    = -1;
-    ctx->region_on       = false;
     /* 故意置一个不可能的值，逼 refresh 走一次完整的状态切换分支 */
     ctx->last_state = (alarm_timer_state_t)0xFF;
 
@@ -233,9 +229,8 @@ lv_obj_t *clock_view_timer_build(lv_obj_t *tab_content, ClockApp *app)
 /**
  * 剩余时间的显示文本：hh:mm:ss，不足 1 小时省掉小时段显示成 mm:ss。
  *
- * 逐秒变化意味着计时中每秒都要推一次屏 —— 前提是刷新窗口已经钉在 hero 区
- * （见 clock_view_refresh_timer 末尾的 epd_region_begin_focus），推的是
- * 那一小块而不是整屏。窗口没钉住的时候（IDLE / PAUSED）数字本来就不动。
+ * Running values change each second; the scheduler derives refresh windows
+ * from the actual changed pixels. IDLE / PAUSED values do not keep redrawing.
  */
 static void format_remaining(uint32_t seconds, char *buf, size_t len)
 {
@@ -307,15 +302,11 @@ void clock_view_refresh_timer(ClockApp *app)
 
     alarm_timer_state_t st = alarm_service_timer_state();
 
-    /* 状态切换会改变布局（按钮文案、Reset 显隐、chip 禁用），这时必须
-     * 整屏刷一次，局部刷新的差分基准也要跟着重建。 */
+    /* Update the state once; the scheduler handles its complete frame diff.
+     * Keep the automatic-window policy that held the paused image in testing. */
     if (st != ctx->last_state) {
         ctx->last_state   = st;
         ctx->last_text[0] = '\0';
-        if (ctx->region_on) {
-            epd_region_end();
-            ctx->region_on = false;
-        }
 
         if (ctx->btn_primary_label && lv_obj_is_valid(ctx->btn_primary_label)) {
             lv_label_set_text(ctx->btn_primary_label, primary_label_for(st));
@@ -366,26 +357,14 @@ void clock_view_refresh_timer(ClockApp *app)
         lv_bar_set_value(ctx->hero_bar, bar_pct, LV_ANIM_OFF);
     }
 
-    /* 计时中第一次变化时打一帧基准并把刷新窗口钉在数字上，
-     * 之后每次只推这一块。 */
-    if (!ctx->region_on && st == ALARM_TIMER_RUNNING) {
-        /* 钉整个 hero 容器，不是单个 label —— 进度条也在里面，
-         * 只框住数字的话条子的像素落在窗口外，永远推不上屏。 */
-        epd_region_begin_focus(lv_screen_active(),
-                               ctx->hero_box ? ctx->hero_box : ctx->hero_label);
-        ctx->region_on = true;
-    }
+    /* Widget setters invalidate their changes; no fixed refresh hint is needed. */
 }
 
 void clock_view_timer_leave(ClockApp *app)
 {
     TimerTabCtx *ctx = &app->view->timer_ctx;
-    if (ctx->region_on) {
-        epd_region_end();
-        ctx->region_on = false;
-    }
     ctx->last_text[0]    = '\0';
     ctx->last_caption[0] = '\0';
-    /* 切回来时强制走一次完整的状态分支，重建基准帧 */
+    /* Rehydrate the complete UI state on the next visit. */
     ctx->last_state = (alarm_timer_state_t)0xFF;
 }

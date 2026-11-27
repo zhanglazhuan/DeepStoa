@@ -34,7 +34,7 @@ typedef struct AlarmTabCtx {
 /* ── Timer tab context ───────────────────────────────────────── */
 typedef struct TimerTabCtx {
     /* 主角：大号剩余时间 + 一行小字说明 + 进度条 */
-    lv_obj_t *hero_box;       /* 三者的容器，局部刷新窗口钉在它身上 */
+    lv_obj_t *hero_box;       /* 三者的布局容器，不限制物理刷新窗口 */
     lv_obj_t *hero_label;
     lv_obj_t *hero_caption;
     lv_obj_t *hero_bar;       /* 剩余占比，IDLE 时隐藏 */
@@ -50,14 +50,12 @@ typedef struct TimerTabCtx {
     lv_obj_t *btn_primary_label;
     lv_obj_t *btn_reset;
 
-    /* 墨水屏刷新预算：文本没变就不重设 label（lv_label_set_text 不比较旧值，
-     * 一次标脏就是一次整屏推送），并记住上一次的状态用来判断要不要重建
-     * 局部刷新基准帧。 */
+    /* Cache visible values to avoid redundant LVGL invalidation. The display
+     * scheduler chooses physical windows from complete-frame pixel diffs. */
     char                last_text[16];
     char                last_caption[24];
     int                 last_bar_pct;   /* 上一次推上屏的进度，-1 = 还没推过 */
     alarm_timer_state_t last_state;
-    bool                region_on;
 } TimerTabCtx;
 
 typedef struct TimerPresetEditCtx {

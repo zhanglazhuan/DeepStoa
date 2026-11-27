@@ -177,13 +177,13 @@ void controller_on_timer_start_pause(lv_event_t * e) {
     /* 暂停/继续时把剩余时间也对一次，避免显示停在上一档 */
     timer_invalidate_display_key(controller);
     timer_push_display(controller, false);
-    /* Last, select the refresh mode for the complete updated UI. */
+    /* Publish the final button state alongside the countdown through auto diff. */
     todolist_view_timer_set_running(running);
     if (!running) {
         controller->timer_ctx->pause_probe_settled = false;
         controller->timer_ctx->pause_probe_samples = 0;
         controller->timer_ctx->pause_probe = lv_timer_create(pause_probe_cb, 250, controller->timer_ctx);
-        ESP_LOGI(TAG, "Timer paused; polling stopped; one clean frame requested");
+        ESP_LOGI(TAG, "Timer paused; polling stopped; automatic diff refresh");
     }
 }
 

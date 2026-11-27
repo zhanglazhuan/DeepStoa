@@ -1,6 +1,11 @@
 #include "display_scheduler.h"
 #include <string.h>
 
+/* Each window costs a complete panel waveform and baseline synchronization.
+ * For a compact widget, one enclosing window is cheaper than separate edges
+ * or glyph strokes. Keep the added exposure bounded to 1/8 of the panel. */
+#define COMPACT_WINDOW_MAX_PIXELS (DISPLAY_PANEL_WIDTH * DISPLAY_PANEL_HEIGHT / 8u)
+
 void display_scheduler_init(display_scheduler_t *s, uint8_t *buffers[DISPLAY_FRAME_BUFFERS])
 {
     memset(s, 0, sizeof(*s));
@@ -130,6 +135,16 @@ void display_scheduler_plan(const display_scheduler_t *s, bool allow_windows, di
             plan->windows[0] = hint;
             return;
         }
+    }
+
+    bounds.x1 &= ~7; bounds.y1 &= ~7;
+    bounds.x2 |= 7; bounds.y2 |= 7;
+    uint32_t area = (uint32_t)(bounds.x2 - bounds.x1 + 1) * (uint32_t)(bounds.y2 - bounds.y1 + 1);
+    if (area <= COMPACT_WINDOW_MAX_PIXELS) {
+        plan->kind = DISPLAY_PLAN_WINDOWS;
+        plan->count = 1;
+        plan->windows[0] = bounds;
+        return;
     }
 
     /* Compare the COMPLETE target against the last confirmed screen, not the

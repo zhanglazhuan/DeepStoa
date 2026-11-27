@@ -153,8 +153,27 @@ rejected requests and the last error/transaction phase.
 `epd_display_get_panel_info()` reports an immutable capability snapshot with
 backend identity and supported, enabled and optically qualified window state.
 
-Timer Pause uses one CLEAN frame: hardware tests found fading with partial,
-FAST, and FAST followed by deep sleep. The last test logged a completed FAST
+After stable status/widget hints, compact monochrome changes whose aligned
+bounding rectangle occupies at most 1/8 of the panel use one enclosing window.
+This keeps a thickening app-icon border or scattered glyph strokes within a
+small widget in one activation instead of sequential edge/stroke waveforms.
+The enclosing window uses the complete target image, including unchanged pixels;
+distant changes retain the existing tile planner and bounded fallback. This
+reduces activation count without changing panel waveforms or clean requests.
+
+Todolist and Clock Timer use automatic pixel-diff windows, matching
+Pomodoro's UI update policy: neither countdown registers a fixed container hint
+or requests CLEAN on Pause. Changed widget values invalidate through LVGL;
+static borders are not intentionally included in every countdown update. Pause
+still stops UI polling. Initial paint, fault recovery and explicit clean requests
+retain their existing clean policy. User hardware testing confirmed that paused
+images stopped fading with this automatic-window policy, without forced CLEAN
+or deep sleep. Test duration and temperature coverage were not reported; the
+broader production qualification requirements below still apply.
+
+Previously, a CLEAN frame on Pause prevented fading in Todolist hardware tests.
+The fixed-window path, FAST, and FAST followed by deep sleep still faded.
+The last sleep test logged a completed FAST
 waveform and sleep command, followed by at least 16 seconds without additional
 activations, while the image still faded. The root cause remains unconfirmed;
 sleep is not treated as a retention fix for this panel.

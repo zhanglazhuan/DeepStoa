@@ -97,8 +97,8 @@ void view_build_timer_tab(TodoListView* v) {
     lv_obj_set_flex_align(mid_cont, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_clear_flag(mid_cont, LV_OBJ_FLAG_SCROLLABLE);
 
-    /* 紧凑的快刷区域，只包含 MM:SS 和进度条。固定整宽，避免数字变化
-     * 引发布局变化；高度随内容计算，不刷新外层的空白占位。 */
+    /* Stable layout for MM:SS and the progress bar. Actual panel windows are
+     * derived from changed pixels, not the bounds of this container. */
     lv_obj_t *countdown_zone = lv_obj_create(mid_cont);
     lv_obj_remove_style_all(countdown_zone);
     lv_obj_set_size(countdown_zone, LV_PCT(100), LV_SIZE_CONTENT);
@@ -245,16 +245,16 @@ void todolist_view_timer_sync(const todolist_task_t *t, bool running) {
     lv_obj_t * lbl = lv_obj_get_child(timer_ctx->start_pause_btn, 0);
     if(lbl) lv_label_set_text(lbl, running ? "Pause" : "Start");
 
-    /* 整页都变了：打一帧全屏基准，然后把窗口重新钉回倒计时区。
-     * helper 内部走 lv_async_call，可以安全地在页面构建/事件回调里调用。 */
-    epd_region_begin_focus(lv_screen_active(), timer_ctx->zone_countdown);
+    /* Clear any previous editing/window hint; let the complete frame diff
+     * select windows for all changed labels, buttons and progress pixels. */
+    epd_region_end();
 }
 
 void todolist_view_timer_update(todolist_task_t *t) {
     todolist_view_timer_sync(t, false);
 }
 
-// 局部刷新：只更新倒计时文本和进度条 (由 Controller 的变化检测驱动)
+// Update only changed values; LVGL invalidation and the frame diff select windows.
 void todolist_view_timer_refresh_progress(const todolist_task_t *t) {
     if (!t) return;
 
@@ -278,8 +278,8 @@ void todolist_view_timer_refresh_progress(const todolist_task_t *t) {
     if (bar_changed) lv_bar_set_value(timer_ctx->progress_bar, progress, LV_ANIM_OFF);
     if (text_changed) lv_label_set_text(timer_ctx->countdown, buf);
 
-    /* 只把这一块推到面板，不整屏刷 */
-    epd_region_flush_obj(timer_ctx->zone_countdown);
+    /* The widget setters invalidate their changes; do not force the whole
+     * countdown container into every physical refresh. */
 }
 
 void todolist_view_timer_set_running(bool running) {
@@ -292,14 +292,9 @@ void todolist_view_timer_set_running(bool running) {
     if (strcmp(lv_label_get_text(lbl), text) == 0) return;
     lv_label_set_text(lbl, text);
 
-    if (running) {
-        /* Establish the entire resumed UI before narrowing to countdown. */
-        epd_region_begin_focus(lv_screen_active(), timer_ctx->zone_countdown);
-    } else {
-        /* Partial, FAST and FAST + deep sleep all faded in hardware tests.
-         * Only CLEAN has held this paused image reliably so far. */
-        epd_region_end_full();
-    }
+    /* Start/Pause uses the same automatic diff policy as running ticks.
+     * Hardware testing confirmed stable retention without forced CLEAN. */
+    epd_region_end();
 }
 
 void todolist_view_timer_init(TodoListView* v) {

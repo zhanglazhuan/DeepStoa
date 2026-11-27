@@ -5,7 +5,7 @@
 //   - 闹钟由 alarm_service 订阅 APP_EVENT_CLOCK_TICK 触发，app 关掉照样响；
 //   - 倒计时由 alarm_service 自己走，app 关掉照样在跑。
 // 本文件唯一的定时器是 ui_tick，只负责把剩余时间画到屏幕上，
-// 而且只在 Timer 页活着的时候存在。
+// 而且只在 Timer 页可见并且倒计时正在运行时存在。
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,11 +31,14 @@ static void ui_tick_cb(lv_timer_t *t)
     ClockApp *app = lv_timer_get_user_data(t);
     if (!app || !app->view) return;
     clock_view_refresh_timer(app);
+    if (alarm_service_timer_state() != ALARM_TIMER_RUNNING)
+        clock_controller_timer_ui_detach(app);
 }
 
 void clock_controller_timer_ui_attach(ClockApp *app)
 {
-    if (!app->controller || app->controller->ui_tick) return;
+    if (!app->controller || app->controller->ui_tick ||
+        app->model->active_tab != 1 || alarm_service_timer_state() != ALARM_TIMER_RUNNING) return;
     /* 1 Hz 只是采样频率；真正要不要推屏由 clock_view_refresh_timer()
      * 判断文本有没有变（见 view.c）。 */
     app->controller->ui_tick = lv_timer_create(ui_tick_cb, 1000, app);
@@ -219,12 +222,20 @@ void clock_controller_on_timer_start_pause(lv_event_t *e)
     }
 
     clock_view_refresh_timer(app);
+    if (alarm_service_timer_state() == ALARM_TIMER_RUNNING) {
+        clock_controller_timer_ui_attach(app);
+    } else {
+        clock_controller_timer_ui_detach(app);
+        if (alarm_service_timer_state() == ALARM_TIMER_PAUSED)
+            ESP_LOGI(TAG, "Timer paused; UI polling stopped; automatic diff refresh");
+    }
 }
 
 void clock_controller_on_timer_reset(lv_event_t *e)
 {
     ClockApp *app = lv_event_get_user_data(e);
     alarm_service_timer_reset();
+    clock_controller_timer_ui_detach(app);
     clock_view_refresh_timer(app);
 }
 

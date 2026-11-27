@@ -588,6 +588,7 @@ static lv_obj_t* build_chat_page(struct ChatApp* app, void* user_data) {
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_clear_flag(footer, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_pad_all(footer, 10, 0);
+    lv_obj_set_style_pad_hor(footer, LV_PAGE_HOR_PAD, 0);
     lv_obj_set_style_pad_column(footer, 8, 0);
     /* footer 自己有 pad_bottom 10，10 + 22 = UI_BOTTOM_ACTION_GAP —— 让
      * Hold to Talk 离屏幕底边的距离和 Clock 的 Add Alarm 一致。 */

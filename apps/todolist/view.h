@@ -36,7 +36,7 @@ typedef struct TodoListViewTimerCtx {
     lv_obj_t * estimate;
     lv_obj_t * countdown;
     lv_obj_t * progress_bar;
-    lv_obj_t * zone_countdown;   /* 倒计时 + 进度条所在的容器，墨水屏局部刷新窗口就钉在它上面 */
+    lv_obj_t * zone_countdown;   /* 倒计时 + 进度条的布局容器，刷新范围由像素差分决定 */
     lv_obj_t * start_pause_btn;
     lv_obj_t * skip_btn;
     lv_obj_t * finish_btn;

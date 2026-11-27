@@ -202,10 +202,77 @@ static void sleep_barrier(void)
     plan=take(); assert(!plan.sleep_after); display_scheduler_finish(&scheduler,true);
 }
 
+static void draw_border(int x1, int y1, int size, int thickness)
+{
+    for (int x=x1;x<x1+size;++x) for (int y=y1;y<y1+size;++y) {
+        if (x-x1<thickness || x1+size-1-x<thickness ||
+            y-y1<thickness || y1+size-1-y<thickness)
+            scheduler.render[x*DISPLAY_PANEL_STRIDE+y/8] &= (uint8_t)~(1u<<(7-(y&7)));
+    }
+}
+
+static void compact_widget_updates(void)
+{
+    const int origins[][2]={{25,145},{361,681}};
+    for(unsigned i=0;i<2;++i) {
+        establish();
+        draw_border(origins[i][0],origins[i][1],100,1);
+        commit(DISPLAY_AUTO); (void)take(); display_scheduler_finish(&scheduler,true);
+        draw_border(origins[i][0],origins[i][1],100,3);
+        commit(DISPLAY_AUTO);
+        display_plan_t plan=take();
+        /* An app icon changing 1px -> 3px must appear in one activation,
+         * rather than drawing each edge through a separate waveform. */
+        if(plan.kind!=DISPLAY_PLAN_WINDOWS || plan.count!=1)
+            fprintf(stderr,"border update: kind=%d windows=%u (expected one window)\n",plan.kind,plan.count);
+        assert(plan.kind==DISPLAY_PLAN_WINDOWS && plan.count==1);
+        check_plan_image(&plan); display_scheduler_finish(&scheduler,true);
+    }
+    establish();
+    /* Many small glyph strokes inside one widget should not overflow the
+     * window list and accidentally trigger a whole-page update. */
+    for(int x=25;x<150;x+=16) for(int y=145;y<250;y+=16) pixel(x,y);
+    commit(DISPLAY_AUTO);
+    display_plan_t plan=take();
+    assert(plan.kind==DISPLAY_PLAN_WINDOWS && plan.count==1);
+    check_plan_image(&plan); display_scheduler_finish(&scheduler,true);
+}
+
+static void automatic_timer_ranges(void)
+{
+    establish();
+    draw_border(24,200,400,2);
+    commit(DISPLAY_AUTO); (void)take(); display_scheduler_finish(&scheduler,true);
+
+    /* Countdown strokes and a progress-bar edge change inside a static frame.
+     * With no fixed hint, both changes must reach the panel while the unchanged
+     * outer border stays outside the addressed windows. */
+    pixel(200,260); pixel(207,270); pixel(90,440); pixel(91,447);
+    commit(DISPLAY_AUTO);
+    display_plan_t plan=take();
+    assert(plan.kind==DISPLAY_PLAN_WINDOWS && plan.count>0);
+    for(unsigned i=0;i<plan.count;++i) {
+        assert(plan.windows[i].x1>25 && plan.windows[i].x2<422);
+        assert(plan.windows[i].y1>201 && plan.windows[i].y2<598);
+    }
+    check_plan_image(&plan); display_scheduler_finish(&scheduler,true);
+
+    /* Pause changes the caption/button as well as the final remaining time;
+     * an automatic plan must retain those changes without a CLEAN barrier. */
+    pixel(200,260); pixel(190,350); pixel(320,720);
+    commit(DISPLAY_AUTO); plan=take();
+    assert(plan.kind==DISPLAY_PLAN_WINDOWS && !plan.sleep_after);
+    check_plan_image(&plan); display_scheduler_finish(&scheduler,true);
+    commit(DISPLAY_AUTO); assert(take().kind==DISPLAY_PLAN_NONE);
+    display_scheduler_finish(&scheduler,true);
+}
+
 int main(void)
 {
     chunks_and_snapshot(); status_and_disjoint_updates();
     barriers_scenes_and_faults(); gray_transitions(); orientations_and_coalescing();
     sleep_barrier();
+    compact_widget_updates();
+    automatic_timer_ranges();
     puts("PASS: complete frames, immutable snapshots, bounded coalescing, status isolation, scene/clean barriers, faults, gray and rotation");
 }

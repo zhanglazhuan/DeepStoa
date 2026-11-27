@@ -136,6 +136,7 @@ static lv_obj_t *button(lv_obj_t *parent, const char *text, lv_event_cb_t callba
 {
     lv_obj_t *obj = lv_button_create(parent);
     lv_obj_set_size(obj, 150, 54);
+    lv_obj_set_style_radius(obj, 4, 0);
     lv_obj_set_style_text_font(obj, LV_FONT_SMALL, 0);
     lv_obj_add_event_cb(obj, callback, LV_EVENT_CLICKED, NULL);
     lv_obj_t *label = lv_label_create(obj);
