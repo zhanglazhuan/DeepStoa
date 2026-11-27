@@ -9,7 +9,6 @@ debug/**/build/
 debug/*/build*
 debug/t_wifi/main/wifi_credentials.h
 debug/t_ota/dist/
-/dist/ota/
 debug/t_wifi/sdkconfig.s3*
 debug/t_wifi/sdkconfig.wpa2*
 debug/t_wifi/sdkconfig.aligned*
@@ -20,23 +19,6 @@ sdkconfig
 sdkconfig.old
 dependencies.lock
 managed_components/
-
-# ── 按项目策略不入库的目录 ──
-# Device SD-card contents belong on the card, not in the source checkout.
-/sdcard/
-archive/*
-!archive/lxj_weather/
-!archive/lxj_todolist/
-!archive/lxj_pomodoro/
-!archive/lxj_mistakebook/
-!archive/lxj_settings/
-!archive/lxj_network/
-!archive/lxj_picture/
-!archive/lxj_fiction/
-!archive/lxj_chat/
-!archive/lxj_audio/
-!archive/lxj_alarm/
-!archive/lxj_clock/
 
 # ── Python artifacts ──
 __pycache__/
