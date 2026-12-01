@@ -9,26 +9,38 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
 
 static const char *TAG = "wifi_svc";
-static SemaphoreHandle_t operations;
-static EventGroupHandle_t ready;
-static QueueHandle_t requests;
+typedef struct {
+    wifi_operation_t operation;
+    uint32_t token;
+    char ssid[33], password[65];
+} wifi_request_t;
+
+typedef struct {
+    SemaphoreHandle_t operations;
+    EventGroupHandle_t ready;
+    QueueHandle_t requests, results;
+} wifi_service_ctx_t;
+
+static wifi_service_ctx_t s_wifi_service_ctx;
 #define BOOT_DONE BIT0
 #define RADIO_KEY "cfg_wifi"  /* Existing Settings blob: int, 0 or 1. */
 
 void wifi_service_begin(void)
 {
-    xEventGroupWaitBits(ready, BOOT_DONE, pdFALSE, pdTRUE, portMAX_DELAY);
-    xSemaphoreTakeRecursive(operations, portMAX_DELAY);
+    xEventGroupWaitBits(s_wifi_service_ctx.ready, BOOT_DONE, pdFALSE, pdTRUE, portMAX_DELAY);
+    xSemaphoreTakeRecursive(s_wifi_service_ctx.operations, portMAX_DELAY);
 }
 
-void wifi_service_end(void) { xSemaphoreGiveRecursive(operations); }
+void wifi_service_end(void) { xSemaphoreGiveRecursive(s_wifi_service_ctx.operations); }
 
 bool wifi_service_busy(void)
 {
-    return ready && (!(xEventGroupGetBits(ready) & BOOT_DONE) ||
-                     xSemaphoreGetMutexHolder(operations) != NULL);
+    return s_wifi_service_ctx.ready && (!(xEventGroupGetBits(s_wifi_service_ctx.ready) & BOOT_DONE) ||
+                     xSemaphoreGetMutexHolder(s_wifi_service_ctx.operations) != NULL);
 }
 
 static void connect_known(void)
@@ -89,47 +101,79 @@ esp_err_t wifi_service_set_enabled(bool enabled)
     return err;
 }
 
+esp_err_t wifi_service_submit(wifi_operation_t operation, uint32_t token,
+                              const char *ssid, const char *password)
+{
+    if (operation < WIFI_OP_ENABLE || operation > WIFI_OP_FORGET) return ESP_ERR_INVALID_ARG;
+    wifi_request_t request = {.operation = operation, .token = token};
+    if (ssid) snprintf(request.ssid, sizeof(request.ssid), "%s", ssid);
+    if (password) snprintf(request.password, sizeof(request.password), "%s", password);
+    return s_wifi_service_ctx.requests && xQueueSend(s_wifi_service_ctx.requests, &request, 0) == pdTRUE
+        ? ESP_OK : ESP_ERR_INVALID_STATE;
+}
+
+bool wifi_service_try_take_result(wifi_service_result_t *result)
+{
+    return result && s_wifi_service_ctx.results &&
+        xQueueReceive(s_wifi_service_ctx.results, result, 0) == pdTRUE;
+}
+
 esp_err_t wifi_service_request_enabled(bool enabled)
 {
-    return requests && xQueueSend(requests, &enabled, 0) == pdTRUE ? ESP_OK : ESP_ERR_INVALID_STATE;
+    return wifi_service_submit(enabled ? WIFI_OP_ENABLE : WIFI_OP_DISABLE, 0, NULL, NULL);
 }
 
 static void service_task(void *arg)
 {
     bool enabled = (bool)(intptr_t)arg;
-    xSemaphoreTakeRecursive(operations, portMAX_DELAY);
+    xSemaphoreTakeRecursive(s_wifi_service_ctx.operations, portMAX_DELAY);
     if (enabled) {
         ESP_LOGI(TAG, "Restoring enabled Wi-Fi at boot (%u saved networks)", wifi_store_count());
         esp_err_t err = apply_enabled(true, false);
         if (err != ESP_OK) ESP_LOGW(TAG, "Wi-Fi restore failed: %s", esp_err_to_name(err));
     } else ESP_LOGI(TAG, "Wi-Fi remains OFF (saved preference or unconfigured)");
-    xSemaphoreGiveRecursive(operations);
-    xEventGroupSetBits(ready, BOOT_DONE);
+    xSemaphoreGiveRecursive(s_wifi_service_ctx.operations);
+    xEventGroupSetBits(s_wifi_service_ctx.ready, BOOT_DONE);
+    wifi_request_t request;
     for (;;) {
-        if (xQueueReceive(requests, &enabled, portMAX_DELAY) == pdTRUE) {
-            esp_err_t err = wifi_service_set_enabled(enabled);
-            if (err != ESP_OK) ESP_LOGW(TAG, "Radio request failed: %s", esp_err_to_name(err));
+        if (xQueueReceive(s_wifi_service_ctx.requests, &request, portMAX_DELAY) != pdTRUE) continue;
+        wifi_service_result_t result = {.operation = request.operation, .token = request.token};
+        wifi_service_begin();
+        switch (request.operation) {
+        case WIFI_OP_ENABLE: result.error = apply_enabled(true, true); break;
+        case WIFI_OP_DISABLE: result.error = apply_enabled(false, true); break;
+        case WIFI_OP_SCAN:
+            result.error = wifi_scan(result.records, WIFI_SERVICE_SCAN_MAX, &result.found, 0); break;
+        case WIFI_OP_CONNECT: result.error = wifi_connect(request.ssid, request.password); break;
+        case WIFI_OP_DISCONNECT: result.error = wifi_disconnect(); break;
+        case WIFI_OP_FORGET: result.error = wifi_forget(request.ssid); break;
         }
+        wifi_service_end();
+        /* One UI client; a reopened App discards the previous session's token. */
+        if (request.token) xQueueOverwrite(s_wifi_service_ctx.results, &result);
+        if (result.error != ESP_OK) ESP_LOGW(TAG, "Wi-Fi operation failed: %s", esp_err_to_name(result.error));
     }
 }
 
 esp_err_t wifi_service_init(void)
 {
-    if (ready) return ESP_OK;
-    operations = xSemaphoreCreateRecursiveMutex();
-    ready = xEventGroupCreate();
-    requests = xQueueCreate(4, sizeof(bool));
-    if (!operations || !ready || !requests) goto fail;
+    if (s_wifi_service_ctx.ready) return ESP_OK;
+    s_wifi_service_ctx.operations = xSemaphoreCreateRecursiveMutex();
+    s_wifi_service_ctx.ready = xEventGroupCreate();
+    s_wifi_service_ctx.requests = xQueueCreate(4, sizeof(wifi_request_t));
+    s_wifi_service_ctx.results = xQueueCreate(1, sizeof(wifi_service_result_t));
+    if (!s_wifi_service_ctx.operations || !s_wifi_service_ctx.ready || !s_wifi_service_ctx.requests || !s_wifi_service_ctx.results) goto fail;
     struct fdb_blob blob;
     int enabled = 0;
     if (app_storage_get_blob("settings", RADIO_KEY, fdb_blob_make(&blob, &enabled, sizeof(enabled))) != sizeof(enabled))
         enabled = 0;
-    if (xTaskCreate(service_task, "wifi_service", 4096, (void *)(intptr_t)(enabled == 1), 4, NULL) == pdPASS)
+    if (xTaskCreate(service_task, "wifi_service", 6144, (void *)(intptr_t)(enabled == 1), 4, NULL) == pdPASS)
         return ESP_OK;
 fail:
-    if (requests) vQueueDelete(requests);
-    if (ready) vEventGroupDelete(ready);
-    if (operations) vSemaphoreDelete(operations);
-    requests = NULL; ready = NULL; operations = NULL;
+    if (s_wifi_service_ctx.results) vQueueDelete(s_wifi_service_ctx.results);
+    if (s_wifi_service_ctx.requests) vQueueDelete(s_wifi_service_ctx.requests);
+    if (s_wifi_service_ctx.ready) vEventGroupDelete(s_wifi_service_ctx.ready);
+    if (s_wifi_service_ctx.operations) vSemaphoreDelete(s_wifi_service_ctx.operations);
+    s_wifi_service_ctx.requests = NULL; s_wifi_service_ctx.results = NULL; s_wifi_service_ctx.ready = NULL; s_wifi_service_ctx.operations = NULL;
     return ESP_ERR_NO_MEM;
 }

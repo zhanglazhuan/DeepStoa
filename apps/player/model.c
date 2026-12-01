@@ -32,7 +32,8 @@ void player_model_rescan(PlayerModel *model)
     if (!model) return;
 
     /* 记住原来选中了哪些路径，扫描后按路径恢复 */
-    static char kept[MAX_TRACKS][PLAYER_PATH_MAX];
+    char (*kept)[PLAYER_PATH_MAX] = calloc(MAX_TRACKS, PLAYER_PATH_MAX);
+    if (!kept) { ESP_LOGE(TAG, "selection scan allocation failed"); return; }
     uint16_t kept_n = 0;
     for (uint16_t i = 0; i < model->track_count && kept_n < MAX_TRACKS; i++) {
         if (model->tracks[i].selected) {
@@ -45,6 +46,7 @@ void player_model_rescan(PlayerModel *model)
     player_track_t *scan = calloc(MAX_TRACKS, sizeof(*scan));
     if (!scan) {
         ESP_LOGE(TAG, "track scan allocation failed");
+        free(kept);
         return;
     }
     uint16_t n = player_library_scan(scan, MAX_TRACKS);
@@ -66,6 +68,7 @@ void player_model_rescan(PlayerModel *model)
     }
     model->track_count = n;
     free(scan);
+    free(kept);
 }
 
 TrackInfo *player_model_find_by_path(PlayerModel *model, const char *path)

@@ -36,7 +36,8 @@ static lv_obj_t* create_info_label(lv_obj_t* parent, const char* info_text) {
     return label;
 }
 
-static lv_obj_t* build_about_page(TodoListApp* app) {
+static lv_obj_t* build_about_page(TodoListApp* app, void *user_data) {
+    (void)user_data;
     Page page = lv_page_create("About", true, page_navigator_navigate_back, &app->view->page_nav);
     lv_obj_t* content_cont = page.container;
     lv_obj_set_style_pad_all(content_cont, 16, 0);

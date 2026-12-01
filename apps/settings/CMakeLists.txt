@@ -23,6 +23,6 @@ idf_component_register(
         "pages/view_wifi.c"
         "pages/controller_wifi.c"
     INCLUDE_DIRS "." "pages"
-    REQUIRES driver lvgl
-    PRIV_REQUIRES appmgr uilv controller ota wifi time battery
+    REQUIRES driver lvgl lockscreen
+    PRIV_REQUIRES appmgr uilv controller ota wifi time battery usb_storage
 )

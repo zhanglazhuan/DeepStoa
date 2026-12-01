@@ -22,6 +22,7 @@ void chat_view_init(struct ChatApp *app) {
     ESP_LOGI(TAG, "chat_view_init");
 
     page_navigator_page_t *page_builders = malloc(sizeof(page_navigator_page_t) * CHAT_PAGE_ID_MAX);
+    if (!page_builders) { free(app->view); app->view = NULL; return; }
     memset(page_builders, 0, sizeof(page_navigator_page_t) * CHAT_PAGE_ID_MAX);
     page_navigator_init(&app->view->page_nav, page_builders, CHAT_PAGE_ID_MAX, app);
 
@@ -36,6 +37,7 @@ void chat_view_init(struct ChatApp *app) {
 void chat_view_deinit(struct ChatApp *app) {
     ESP_LOGI(TAG, "chat_view_deinit");
 
+    if (!app->view) return;
     page_navigator_deinit(&app->view->page_nav);
 
     app->view->chat_container = NULL;
@@ -43,7 +45,6 @@ void chat_view_deinit(struct ChatApp *app) {
     app->view->lbl_record = NULL;
 
     if (app->view != NULL) {
-        free(app->view->page_nav.registry);
         free(app->view);
         app->view = NULL;
     }

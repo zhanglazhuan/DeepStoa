@@ -41,7 +41,6 @@ void launcher_on_app_close(void)
 {
     ESP_LOGI(TAG, "App closed, returning to home");
 
-    app_manager_delete();
     lv_async_call(async_release_input, NULL);
     launcher_home_ui();
 }
@@ -50,12 +49,5 @@ void launcher_return_home(void)
 {
     ESP_LOGI(TAG, "Global gesture: returning to home UI");
 
-    /* Kill current app */
-    app_manager_delete();
-
-    /* Release any app-level input hooks */
-    lv_async_call(async_release_input, NULL);
-
-    /* Reload home screen */
-    launcher_home_ui();
+    app_manager_close();
 }

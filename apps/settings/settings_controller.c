@@ -61,6 +61,7 @@ const uint16_t epos_timezones_count =
 void settings_controller_init(struct SettingsApp *app)
 {
     app->controller = (SettingsController *)malloc(sizeof(SettingsController));
+    if (!app->controller) return;
     memset(app->controller, 0, sizeof(SettingsController));
 
     /* Wi-Fi 的扫描/连接是阻塞的，交给一个独立 worker 任务跑，
@@ -87,19 +88,9 @@ void settings_controller_reboot(lv_event_t *e)
     esp_restart();
 }
 
-/* 目前**没有**任何 UI 绑到这个函数上，这是有意的 —— 别看它还在就直接挂回按钮。
- *
- * 这块硬件没有真正的关机，esp_deep_sleep_start() 只是深睡：
- *   1. 调用前没有配置任何唤醒源（全工程 grep 不到 esp_sleep_enable_*），
- *      所以睡下去就只能靠物理复位/断电把设备弄回来 —— 对用户是变砖。
- *   2. 墨水屏会保留最后一帧，"关机"后屏幕还停在 Settings 页面，
- *      没有任何反馈，看上去更像死机而不是关机。
- *   3. 深睡仍然耗电，长期放着电池照样会空。
- *
- * 真要做关机，顺序是：先接上唤醒源（电源键 ext0/ext1 或 RTC 定时），
- * 睡前画一屏 "Powered off — press power to wake"，再把 system/sleep/
- * 那套 sleep_monitor 接进构建（它现在不在根 CMakeLists 里，是死代码）。
- * 三件事齐了再放按钮。 */
+/* Legacy manual action, deliberately unbound. Low-battery shutdown is owned by
+ * system/services/power: it saves state, commits a retained screen and configures
+ * wake sources. Do not bind this shortcut, which bypasses that sequence. */
 void settings_controller_shutdown(lv_event_t *e)
 {
     (void)e;
@@ -124,6 +115,7 @@ void settings_controller_set_wallpaper_lock_screen(lv_event_t *e)
     lv_dropdown_get_selected_str(lv_event_get_target(e), sel, sizeof(sel));
     strncpy(app->model->wallpaper.lock_screen_type, sel,
             sizeof(app->model->wallpaper.lock_screen_type) - 1);
+    settings_model_save_general(app);
 }
 
 /* 原来这里是个 lv_event_cb，从只读 textarea 里取文本 —— 那个 textarea 是
@@ -149,6 +141,7 @@ void settings_controller_set_wallpaper_frequency(lv_event_t *e)
     lv_dropdown_get_selected_str(lv_event_get_target(e), sel, sizeof(sel));
     strncpy(app->model->wallpaper.frequency, sel,
             sizeof(app->model->wallpaper.frequency) - 1);
+    settings_model_save_general(app);
 }
 
 void settings_controller_set_wallpaper_order(lv_event_t *e)
@@ -158,6 +151,7 @@ void settings_controller_set_wallpaper_order(lv_event_t *e)
     lv_dropdown_get_selected_str(lv_event_get_target(e), sel, sizeof(sel));
     strncpy(app->model->wallpaper.order, sel,
             sizeof(app->model->wallpaper.order) - 1);
+    settings_model_save_general(app);
 }
 
 // ── Datetime handlers ──────────────────────────────────────────────────
@@ -251,6 +245,7 @@ void settings_controller_set_auto_sleep(lv_event_t *e)
     uint16_t selected = lv_dropdown_get_selected(lv_event_get_target(e));
     app->model->battery.auto_sleep_minutes =
         (selected == 0) ? 5 : ((selected == 1) ? 15 : 30);
+    settings_model_save_battery(app);
 }
 
 void settings_controller_on_battery_exit(lv_event_t *e)

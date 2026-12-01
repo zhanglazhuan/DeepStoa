@@ -45,12 +45,8 @@ typedef struct {
 } settings_model_wifi_t;
 
 // ── Wallpaper ──────────────────────────────────────────────────────────
-typedef struct {
-    char lock_screen_type[16];
-    char wallpaper_folder[256];
-    char frequency[16];
-    char order[16];
-} settings_model_wallpaper_t;
+#include "lockscreen.h"
+typedef wallpaper_preferences_t settings_model_wallpaper_t;
 
 // ── Datetime ───────────────────────────────────────────────────────────
 typedef struct {

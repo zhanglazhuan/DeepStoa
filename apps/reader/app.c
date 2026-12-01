@@ -47,8 +47,8 @@ failed:
 static void reader_app_stop(void) {
     ESP_LOGI(TAG, "reader_app_stop");
 
-    reader_controller_deinit(&g_reader_app);
     reader_view_deinit(&g_reader_app);
+    reader_controller_deinit(&g_reader_app);
     reader_model_deinit(&g_reader_app);
 
     memset(&g_reader_app, 0, sizeof(ReaderApp));

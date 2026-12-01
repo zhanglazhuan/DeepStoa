@@ -24,7 +24,6 @@ bool mistakebook_view_init(MistakebookApp *app)
 void mistakebook_view_deinit(MistakebookApp *app)
 {
     if (!app || !app->view) return;
-    free(app->view->page_nav.registry);
     page_navigator_deinit(&app->view->page_nav);
     free(app->view);
     app->view = NULL;

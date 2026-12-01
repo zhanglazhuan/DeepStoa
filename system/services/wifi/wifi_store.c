@@ -20,10 +20,12 @@ typedef struct {
 
 #define STORE_VERSION 1
 
-static struct {
+typedef struct {
     wifi_store_blob_t store;
     bool loaded;
-} s_wifi_store_ctx;
+} wifi_store_ctx_t;
+
+static wifi_store_ctx_t s_wifi_store_ctx;
 
 static uint32_t now_ts(void) { return (uint32_t)time(NULL); }
 

@@ -15,10 +15,10 @@
 
 #define BAT_SAMPLES 32
 #define BAT_STATUS_PERIOD_MS 5000
-#define BAT_VOLTAGE_PERIOD_US (60LL * 1000000)
+#define BAT_VOLTAGE_PERIOD_US (5LL * 60 * 1000000)
 
 static const char *TAG = "battery";
-static struct {
+typedef struct {
     adc_oneshot_unit_handle_t adc;
     adc_cali_handle_t cali;
     adc_channel_t channel;
@@ -27,10 +27,14 @@ static struct {
     int last_percent;
     bool last_charging;
     bool charging_known;
+    bool usb_connected;
+    bool usb_known;
     bool initialized;
     battery_backend_t backend;
     bool backend_set;
-} s_battery_ctx = {.last_percent = -1};
+} battery_ctx_t;
+
+static battery_ctx_t s_battery_ctx = {.last_percent = -1};
 
 static int battery_percent_from_mv(int mv)
 {
@@ -71,8 +75,11 @@ static bool read_charging(bool *out_charging)
     if (s_battery_ctx.backend_set)
         return s_battery_ctx.backend.read_charging(out_charging, s_battery_ctx.backend.user_data);
     uint8_t port;
+    s_battery_ctx.usb_known = false;
     if (!aw9523_get_i2c_bus() || aw9523_read_port_checked(1, &port) != ESP_OK) return false;
     bool usb = !(port & (1U << AW9523_GET_BIT(DEEPV1_AW_PIN_USB_DETECT)));
+    s_battery_ctx.usb_known = true;
+    s_battery_ctx.usb_connected = usb;
     bool chag = !(port & (1U << AW9523_GET_BIT(DEEPV1_AW_PIN_CHARGE)));
     *out_charging = usb && chag;
     return true;
@@ -83,6 +90,8 @@ static void battery_sample(void)
     int old_percent = s_battery_ctx.last_percent;
     bool old_charging = s_battery_ctx.last_charging;
     bool old_known = s_battery_ctx.charging_known;
+    bool old_usb = s_battery_ctx.usb_connected;
+    bool old_usb_known = s_battery_ctx.usb_known;
     int64_t now = esp_timer_get_time();
     if (now >= s_battery_ctx.next_voltage_us) {
         int mv;
@@ -100,10 +109,13 @@ static void battery_sample(void)
     s_battery_ctx.last_charging = s_battery_ctx.charging_known && charging;
     if (!s_battery_ctx.charging_known) ESP_LOGW(TAG, "Charging state unavailable");
     if (old_percent != s_battery_ctx.last_percent || old_charging != s_battery_ctx.last_charging ||
-        old_known != s_battery_ctx.charging_known) {
+        old_known != s_battery_ctx.charging_known || old_usb != s_battery_ctx.usb_connected ||
+        old_usb_known != s_battery_ctx.usb_known) {
         app_event_battery_t data = {
             .percent = s_battery_ctx.last_percent, .charging = s_battery_ctx.last_charging,
             .charging_known = s_battery_ctx.charging_known,
+            .usb_connected = s_battery_ctx.usb_known && s_battery_ctx.usb_connected,
+            .usb_known = s_battery_ctx.usb_known,
         };
         app_event_fire(APP_EVENT_BATTERY_CHANGED, &data);
         ESP_LOGI(TAG, "battery changed: %d%% charging=%s", data.percent,
@@ -160,7 +172,7 @@ void battery_init(void)
     }
     s_battery_ctx.initialized = true;
     battery_sample();
-    ESP_LOGI(TAG, "Battery monitor ready: GPIO%d x2, voltage=60s charge=5s",
+    ESP_LOGI(TAG, "Battery monitor ready: GPIO%d x2, voltage=5min charge=5s",
              DEEPV1_PIN_BATTERY_SENSE);
 }
 
@@ -179,3 +191,5 @@ void battery_set_backend(const battery_backend_t *backend)
 int battery_get_percent(void) { return s_battery_ctx.last_percent; }
 bool battery_is_charging(void) { return s_battery_ctx.last_charging; }
 bool battery_charging_is_known(void) { return s_battery_ctx.charging_known; }
+bool battery_usb_is_known(void) { return s_battery_ctx.usb_known; }
+bool battery_usb_is_connected(void) { return s_battery_ctx.usb_known && s_battery_ctx.usb_connected; }

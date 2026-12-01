@@ -18,14 +18,16 @@ static pomodoro_settings_t settings = {
 };
 
 static const char *TAG = "pomodoro_service";
-static struct {
+typedef struct {
     pomodoro_state_t state;
     uint32_t remaining_s;
     int64_t deadline_us;
     lv_timer_t *tick;
     bool initialized;
     bool is_break;
-} s_pomodoro_ctx = {
+} pomodoro_ctx_t;
+
+static pomodoro_ctx_t s_pomodoro_ctx = {
     .state = POMODORO_READY,
     .remaining_s = POMODORO_DURATION_S,
 };

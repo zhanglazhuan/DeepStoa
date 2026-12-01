@@ -37,8 +37,8 @@ static void start(lv_obj_t *root, lv_group_t *group)
 static void stop(void)
 {
     PomodoroApp *app = &g_pomodoro_app;
-    pomodoro_controller_deinit(app);
     pomodoro_view_deinit(app);
+    pomodoro_controller_deinit(app);
     pomodoro_model_deinit(app->model);
     memset(app, 0, sizeof(*app));
 }

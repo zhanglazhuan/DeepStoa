@@ -14,7 +14,7 @@ static const char *TAG = "sleep";
 
 /* ── State ────────────────────────────────────────────────────────────────── */
 
-static struct {
+typedef struct {
     esp_lcd_panel_handle_t panel;
     lv_indev_t *touch_indev;
     lv_timer_t *idle_timer;
@@ -24,7 +24,9 @@ static struct {
     gpio_num_t power_pin;
     sleep_monitor_wake_cb_t wake_cb;
     sleep_monitor_pre_sleep_cb_t pre_sleep_cb;
-} s_sleep_ctx = {
+} sleep_ctx_t;
+
+static sleep_ctx_t s_sleep_ctx = {
     .power_pin = GPIO_NUM_NC,
 };
 

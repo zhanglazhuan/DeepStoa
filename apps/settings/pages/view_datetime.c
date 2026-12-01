@@ -33,7 +33,8 @@ static void on_click_datetime_edit(lv_event_t *e) {
     PAGE_NAVIGATE_TO((SettingsApp *)lv_event_get_user_data(e), PAGE_GENERAL_DATETIME_EDIT, NULL);
 }
 
-static lv_obj_t *build_datetime_page(struct SettingsApp *app) {
+static lv_obj_t *build_datetime_page(struct SettingsApp *app, void *user_data) {
+    (void)user_data;
     Page page = lv_page_create("Date & Time", true, page_navigator_navigate_back, &app->view->page_nav);
     lv_obj_t *cont = page.container;
 

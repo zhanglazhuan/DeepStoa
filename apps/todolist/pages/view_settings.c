@@ -44,7 +44,8 @@ static lv_obj_t *create_settings_number_input(lv_obj_t *parent, int value,
     return input;
 }
 
-static lv_obj_t* build_settings_page(TodoListApp* app) {
+static lv_obj_t* build_settings_page(TodoListApp* app, void *user_data) {
+    (void)user_data;
     Page page = lv_page_create("Settings", true, page_navigator_navigate_back, &app->view->page_nav);
     lv_obj_t * body = page.container;
     

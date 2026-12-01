@@ -40,8 +40,8 @@ static void anki_app_start(lv_obj_t *root, lv_group_t *group) {
 
 static void anki_app_stop(void) {
     ESP_LOGI(TAG, "Stopping Anki App");
-    anki_controller_deinit(&g_anki_app);
     anki_view_deinit(&g_anki_app);
+    anki_controller_deinit(&g_anki_app);
     anki_model_deinit(&g_anki_app);
     memset(&g_anki_app, 0, sizeof(AnkiApp));
 }

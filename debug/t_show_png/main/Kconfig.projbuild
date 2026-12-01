@@ -1,0 +1,12 @@
+menu "PNG display test"
+    config T_SHOW_PNG_DIRECTORY
+        string "SD folder containing 480x800 PNG/JPEG files"
+        default "/sdcard/.deepstoa/wallpaper/images"
+    config T_SHOW_PNG_HOLD_SECONDS
+        int "Seconds to hold each image after the panel sleeps"
+        range 5 300
+        default 12
+    config T_SHOW_PNG_REPEAT
+        bool "Repeat the image sequence"
+        default n
+endmenu

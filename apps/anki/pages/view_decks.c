@@ -398,10 +398,6 @@ static lv_obj_t* build_decks_page(AnkiApp* app, void* user_data) {
     Page page = lv_page_create("eAnki", false, NULL, &app->view->page_nav);
 
     // 申请上下文
-    if (app->view->page_nav.nav_ctx != NULL) {
-        free(app->view->page_nav.nav_ctx);
-        app->view->page_nav.nav_ctx = NULL;
-    }
     AnkiViewDecksCtx* decks_ctx = malloc(sizeof(AnkiViewDecksCtx));
     if (!decks_ctx) {
         lv_obj_t *error = lv_label_create(page.container);

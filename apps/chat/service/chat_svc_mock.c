@@ -99,6 +99,14 @@ static void mock_fire_cb(lv_timer_t *t)
 static void schedule(mock_req_t *r, uint32_t delay_ms)
 {
     r->timer = lv_timer_create(mock_fire_cb, delay_ms, r);
+    if (!r->timer) {
+        chat_svc_text_cb_t cb = r->cb;
+        uint32_t id = r->msg_id;
+        void *user = r->user_data;
+        memset(r, 0, sizeof(*r));
+        cb(id, NULL, CHAT_SVC_ERR_SERVER, user);
+        return;
+    }
     lv_timer_set_repeat_count(r->timer, 1);
 }
 

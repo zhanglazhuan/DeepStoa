@@ -19,7 +19,6 @@ bool pomodoro_view_init(PomodoroApp *app)
 void pomodoro_view_deinit(PomodoroApp *app)
 {
     if (!app || !app->view) return;
-    free(app->view->page_nav.registry);
     page_navigator_deinit(&app->view->page_nav);
     free(app->view);
     app->view = NULL;

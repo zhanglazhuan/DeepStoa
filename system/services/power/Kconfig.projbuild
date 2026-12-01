@@ -1,0 +1,8 @@
+menu "DeepStoa power"
+config DEEPSTOA_WAKE_USE_BOOT
+    bool "Use BOOT instead of the production power key for wake"
+    default y
+    help
+        Development boards use active-low GPIO0 (BOOT) to unlock/wake.
+        Disable for production hardware with the external active-high power key.
+endmenu

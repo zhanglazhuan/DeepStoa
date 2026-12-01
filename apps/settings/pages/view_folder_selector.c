@@ -20,7 +20,8 @@ static void on_folder_selected(const fs_selection_t *selection, void *user_data)
     page_navigator_navigate_pop(nav, nav->app_handler);
 }
 
-static lv_obj_t *build_folder_selector_page(struct SettingsApp *app) {
+static lv_obj_t *build_folder_selector_page(struct SettingsApp *app, void *user_data) {
+    (void)user_data;
     /* 选目录不是选文件，所以是 SINGLE_DIR；目录不受后缀过滤影响，用不过滤的版本。
      * 已经设过就从那个目录开始，省得每次从根目录点起。 */
     const char *start = app->model->wallpaper.wallpaper_folder[0] != '\0'

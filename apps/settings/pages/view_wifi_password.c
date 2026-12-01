@@ -97,7 +97,7 @@ static lv_obj_t *build_wifi_password_page(struct SettingsApp *app, void *user_da
     ViewWifiPwdCtx *ctx = malloc(sizeof(ViewWifiPwdCtx));
     if (!ctx) {
         ESP_LOGE(TAG, "alloc password ctx failed");
-        return NULL;
+        return page.screen;
     }
     memset(ctx, 0, sizeof(*ctx));
     snprintf(ctx->ssid, sizeof(ctx->ssid), "%s", (const char *)user_data);

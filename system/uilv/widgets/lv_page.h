@@ -39,4 +39,11 @@ typedef struct {
  */
 Page lv_page_create(const char *title, bool allow_back, lv_event_cb_t back_cb, void *user_data);
 
+/* Transfer a page context to its screen. The destructor runs after all child
+ * DELETE callbacks. owner is borrowed and identifies the navigator session. */
+void lv_page_set_owner(lv_obj_t *screen, const void *owner, void *context,
+                       void (*destroy_context)(void *));
+/* LVGL thread, outside object event dispatch; destroy current and retired pages. */
+void lv_page_delete_owned(const void *owner);
+
 #endif

@@ -30,6 +30,7 @@ void todolist_view_init(TodoListApp* app) {
     }
 
     page_navigator_page_t *registry = malloc(sizeof(page_navigator_page_t) * TODOLIST_PAGE_ID_MAX);
+    if (!registry) { free(app->view); app->view = NULL; return; }
     memset(registry, 0, sizeof(page_navigator_page_t) * TODOLIST_PAGE_ID_MAX);
     page_navigator_init(&app->view->page_nav, registry, TODOLIST_PAGE_ID_MAX, app);
 
@@ -45,15 +46,7 @@ void todolist_view_init(TodoListApp* app) {
 
 void todolist_view_deinit(TodoListApp* app) {
     if (app->view != NULL) {
-        /* 当前页的上下文是 builder malloc 出来的，navigator 只在「离开某一页」时
-         * 释放上一页的那份 —— 最后停留的这一页没人释放。退出 App 时补上。
-         * 现在页面的 DELETE 回调已经不再持有 nav_ctx，所以这里 free 是安全的。 */
-        if (app->view->page_nav.nav_ctx) {
-            free(app->view->page_nav.nav_ctx);
-            app->view->page_nav.nav_ctx = NULL;
-        }
         page_navigator_deinit(&app->view->page_nav);
-        free(app->view->page_nav.registry);
         free(app->view);
         app->view = NULL;
     }

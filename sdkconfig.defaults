@@ -92,3 +92,10 @@ CONFIG_LV_FONT_MONTSERRAT_48=y
 
 # SD card app folders and TXT decks use UTF-8 filenames.
 CONFIG_FATFS_API_ENCODING_UTF_8=y
+# USB disk with a CDC console when explicitly enabled in Settings > Storage.
+CONFIG_TINYUSB_MSC_ENABLED=y
+CONFIG_TINYUSB_MSC_BUFSIZE=4096
+CONFIG_TINYUSB_CDC_ENABLED=y
+CONFIG_TINYUSB_CDC_COUNT=1
+# Temporary development wake key; disable for production hardware.
+CONFIG_DEEPSTOA_WAKE_USE_BOOT=y

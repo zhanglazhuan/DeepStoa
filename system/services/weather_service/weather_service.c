@@ -20,11 +20,13 @@ typedef struct {
     char city_code[16];
 } weather_request_t;
 
-static struct {
+typedef struct {
     QueueHandle_t requests;
     QueueHandle_t results;
     TaskHandle_t worker;
-} s_weather_ctx;
+} weather_ctx_t;
+
+static weather_ctx_t s_weather_ctx;
 
 static const char *json_string(const cJSON *object, const char *key)
 {
@@ -112,14 +114,19 @@ bool weather_service_init(void)
     if (s_weather_ctx.worker) return true;
     if (!s_weather_ctx.requests) s_weather_ctx.requests = xQueueCreate(2, sizeof(weather_request_t));
     if (!s_weather_ctx.results) s_weather_ctx.results = xQueueCreate(4, sizeof(weather_result_t));
-    if (!s_weather_ctx.requests || !s_weather_ctx.results) return false;
+    if (!s_weather_ctx.requests || !s_weather_ctx.results) goto failed;
     if (xTaskCreate(weather_worker, "weather_fetch", 6144, NULL, 4,
                     &s_weather_ctx.worker) != pdPASS) {
         ESP_LOGE(TAG, "failed to start worker");
-        s_weather_ctx.worker = NULL;
-        return false;
+        goto failed;
     }
     return true;
+failed:
+    if (s_weather_ctx.requests) vQueueDelete(s_weather_ctx.requests);
+    if (s_weather_ctx.results) vQueueDelete(s_weather_ctx.results);
+    s_weather_ctx.requests = s_weather_ctx.results = NULL;
+    s_weather_ctx.worker = NULL;
+    return false;
 }
 
 bool weather_service_request(const char *city_code, uint32_t token)

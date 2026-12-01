@@ -233,7 +233,7 @@ static lv_obj_t* build_history_page(struct ChatApp* app, void* user_data) {
     ViewHisCtx *ctx = malloc(sizeof(ViewHisCtx));
     if (!ctx) {
         ESP_LOGE(TAG, "Failed to allocate history context");
-        return NULL;
+        return page.screen;
     }
     memset(ctx, 0, sizeof(ViewHisCtx));
     app->view->page_nav.nav_ctx = ctx;

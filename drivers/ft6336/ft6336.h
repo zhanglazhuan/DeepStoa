@@ -106,7 +106,8 @@ esp_err_t ft6336_read(ft6336_touch_data_t *data);
 /**
  * @brief Put the controller into sleep / wake it.
  *
- * @param enable  true = enter sleep, false = wake
+ * @param enable  true = enter hibernation; false = restore active settings
+ *                after the host has supplied a hardware RESET/wake signal.
  * @return esp_err_t
  */
 esp_err_t ft6336_sleep(bool enable);

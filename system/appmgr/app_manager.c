@@ -20,6 +20,7 @@
 #include "freertos/semphr.h"
 #include "esp_log.h"
 #include "app_manager.h"
+#include "sd_access_guard.h"
 
 static const char *TAG = "app_mgr";
 
@@ -31,7 +32,7 @@ static void async_app_close(lv_timer_t *timer);
 static __attribute__((unused)) void transition_app_to_ui_hidden(application_t *app);
 static __attribute__((unused)) void transition_app_to_ui_visible(application_t *app);
 
-static struct {
+typedef struct {
     SemaphoreHandle_t mutex;
     application_t *apps[MAX_APPS];
     uint8_t num_apps;
@@ -43,7 +44,11 @@ static struct {
     lv_timer_t *async_app_start_timer;
     lv_timer_t *async_app_close_timer;
     bool screen_is_on;
-} s_app_ctx = {
+    bool force_close;
+    lv_obj_t *idle_screen;
+} app_manager_ctx_t;
+
+static app_manager_ctx_t s_app_ctx = {
     .screen_is_on = true,
 };
 
@@ -53,8 +58,12 @@ static struct {
 
 static void async_app_start(lv_timer_t *timer)
 {
+    lv_timer_pause(timer);
+    if (sd_access_guard_is_blocked()) { app_manager_delete(); return; }
     xSemaphoreTake(s_app_ctx.mutex, portMAX_DELAY);
-    s_app_ctx.async_app_start_timer = NULL;
+    if (s_app_ctx.current_app >= s_app_ctx.num_apps) {
+        xSemaphoreGive(s_app_ctx.mutex); return;
+    }
     ESP_LOGI(TAG, "Start app id=%d", s_app_ctx.current_app);
 
     application_t *app = s_app_ctx.apps[s_app_ctx.current_app];
@@ -68,34 +77,14 @@ static void async_app_start(lv_timer_t *timer)
 
 static void async_app_close(lv_timer_t *timer)
 {
-    xSemaphoreTake(s_app_ctx.mutex, portMAX_DELAY);
-    uint8_t app_id = s_app_ctx.current_app;
-    bool has_app = app_id < s_app_ctx.num_apps;
-    xSemaphoreGive(s_app_ctx.mutex);
-
-    if (has_app) {
-        ESP_LOGD(TAG, "Stop app id=%d", app_id);
-        bool back_consumed = false;
-        if (s_app_ctx.apps[app_id]->back_func) {
-            back_consumed = s_app_ctx.apps[app_id]->back_func();
-        }
-
-        if (!back_consumed) {
-            xSemaphoreTake(s_app_ctx.mutex, portMAX_DELAY);
-            s_app_ctx.apps[app_id]->current_state = APP_STATE_STOPPED;
-            s_app_ctx.current_app = INVALID_APP_ID;
-            xSemaphoreGive(s_app_ctx.mutex);
-
-            s_app_ctx.apps[app_id]->stop_func();
-            app_manager_delete();
-            if (s_app_ctx.close_cb_func) s_app_ctx.close_cb_func();
-        }
-    } else {
-        ESP_LOGD(TAG, "Exit application manager");
-        app_manager_delete();
-        if (s_app_ctx.close_cb_func) s_app_ctx.close_cb_func();
-    }
-    s_app_ctx.async_app_close_timer = NULL;
+    lv_timer_pause(timer);
+    if (sd_access_guard_is_blocked()) return;
+    uint8_t id = s_app_ctx.current_app;
+    if (id < s_app_ctx.num_apps && !s_app_ctx.force_close &&
+        s_app_ctx.apps[id]->back_func && s_app_ctx.apps[id]->back_func()) return;
+    s_app_ctx.force_close = false;
+    app_manager_delete();
+    if (s_app_ctx.close_cb_func) s_app_ctx.close_cb_func();
 }
 
 /* ========================================================================
@@ -133,7 +122,11 @@ static __attribute__((unused)) void transition_app_to_ui_visible(application_t *
 int app_manager_show(on_app_manager_close_fn close_cb, lv_obj_t *root,
                      lv_group_t *group, const char *app_name)
 {
+    if (sd_access_guard_is_blocked()) return -1;
     xSemaphoreTake(s_app_ctx.mutex, portMAX_DELAY);
+    if (s_app_ctx.current_app != INVALID_APP_ID) {
+        xSemaphoreGive(s_app_ctx.mutex); return -1;
+    }
     bool app_found = false;
     s_app_ctx.close_cb_func = close_cb;
     s_app_ctx.root_obj = root;
@@ -144,10 +137,8 @@ int app_manager_show(on_app_manager_close_fn close_cb, lv_obj_t *root,
             if (strcmp(s_app_ctx.apps[i]->name, app_name) == 0) {
                 s_app_ctx.current_app = i;
                 app_found = true;
-                if (s_app_ctx.async_app_start_timer == NULL) {
-                    s_app_ctx.async_app_start_timer = lv_timer_create(async_app_start, 1, NULL);
-                    lv_timer_set_repeat_count(s_app_ctx.async_app_start_timer, 1);
-                }
+                lv_timer_reset(s_app_ctx.async_app_start_timer);
+                lv_timer_resume(s_app_ctx.async_app_start_timer);
                 break;
             }
         }
@@ -160,13 +151,22 @@ int app_manager_show(on_app_manager_close_fn close_cb, lv_obj_t *root,
 
 void app_manager_delete(void)
 {
+    lv_timer_pause(s_app_ctx.async_app_start_timer);
+    lv_timer_pause(s_app_ctx.async_app_close_timer);
     xSemaphoreTake(s_app_ctx.mutex, portMAX_DELAY);
     if (s_app_ctx.current_app < s_app_ctx.num_apps) {
         uint8_t id = s_app_ctx.current_app;
+        bool started = s_app_ctx.apps[id]->current_state != APP_STATE_STOPPED;
         s_app_ctx.apps[id]->current_state = APP_STATE_STOPPED;
         s_app_ctx.current_app = INVALID_APP_ID;
         xSemaphoreGive(s_app_ctx.mutex);
-        s_app_ctx.apps[id]->stop_func();
+        if (started) {
+            lv_obj_t *screen = lv_screen_active();
+            lv_screen_load(s_app_ctx.idle_screen);
+            s_app_ctx.apps[id]->stop_func();
+            /* Startup may fail before a navigator adopts its first screen. */
+            if (screen != s_app_ctx.idle_screen && lv_obj_is_valid(screen)) lv_obj_delete(screen);
+        }
         return;
     }
     xSemaphoreGive(s_app_ctx.mutex);
@@ -190,12 +190,17 @@ void app_manager_add_application(application_t *app)
 
 void app_manager_exit_app(void)
 {
+    if (sd_access_guard_is_blocked()) return;
     xSemaphoreTake(s_app_ctx.mutex, portMAX_DELAY);
-    if (s_app_ctx.async_app_close_timer == NULL) {
-        s_app_ctx.async_app_close_timer = lv_timer_create(async_app_close, 1, NULL);
-        lv_timer_set_repeat_count(s_app_ctx.async_app_close_timer, 1);
-    }
+    lv_timer_reset(s_app_ctx.async_app_close_timer);
+    lv_timer_resume(s_app_ctx.async_app_close_timer);
     xSemaphoreGive(s_app_ctx.mutex);
+}
+
+void app_manager_close(void)
+{
+    s_app_ctx.force_close = true;
+    app_manager_exit_app();
 }
 
 void app_manager_app_close_request(application_t *app)
@@ -248,14 +253,24 @@ const char *app_manager_get_current_app_name(void)
     return name;
 }
 
-void app_manager_init(void)
+esp_err_t app_manager_init(void)
 {
+    if (s_app_ctx.mutex) return ESP_OK;
     s_app_ctx.mutex = xSemaphoreCreateMutex();
-    memset(s_app_ctx.apps, 0, sizeof(s_app_ctx.apps));
-    s_app_ctx.num_apps = 0;
+    s_app_ctx.async_app_start_timer = lv_timer_create(async_app_start, 1, NULL);
+    s_app_ctx.async_app_close_timer = lv_timer_create(async_app_close, 1, NULL);
+    if (!s_app_ctx.mutex || !s_app_ctx.async_app_start_timer || !s_app_ctx.async_app_close_timer) {
+        if (s_app_ctx.mutex) vSemaphoreDelete(s_app_ctx.mutex);
+        if (s_app_ctx.async_app_start_timer) lv_timer_delete(s_app_ctx.async_app_start_timer);
+        if (s_app_ctx.async_app_close_timer) lv_timer_delete(s_app_ctx.async_app_close_timer);
+        memset(&s_app_ctx, 0, sizeof(s_app_ctx));
+        return ESP_ERR_NO_MEM;
+    }
+    lv_timer_pause(s_app_ctx.async_app_start_timer);
+    lv_timer_pause(s_app_ctx.async_app_close_timer);
+    s_app_ctx.idle_screen = lv_screen_active();
     s_app_ctx.current_app = INVALID_APP_ID;
-    s_app_ctx.async_app_start_timer = NULL;
     s_app_ctx.screen_is_on = true;
-
     ESP_LOGI(TAG, "Initialized (max %d apps)", MAX_APPS);
+    return ESP_OK;
 }

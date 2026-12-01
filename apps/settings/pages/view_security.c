@@ -66,6 +66,7 @@ static lv_obj_t *build_security_page(struct SettingsApp *app, void *user_data) {
     lv_obj_t *cont = page.container;
 
     SecurityPageContext *ctx = malloc(sizeof(SecurityPageContext));
+    if (!ctx) return page.screen;
     memset(ctx, 0, sizeof(*ctx));
     app->view->page_nav.nav_ctx = ctx;
 

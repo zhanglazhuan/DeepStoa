@@ -23,13 +23,21 @@
 
 #include "deepstoa_v1.h"
 #include "aw9523.h"
+#ifdef CONFIG_T_SD_USB_MSC
+#include "usb_sd.h"
+#endif
+#ifdef T_SD_WRITE_WALLPAPER
+#include "wallpaper_samples.h"
+#else
 #include "anki_samples.h"
+#endif
 
 static const char *TAG = "t_sd";
 #define MOUNT_POINT "/sdcard"
 #define TEST_FILE   MOUNT_POINT "/deepstoa_sd_test.txt"
 #define TEST_TEXT   "DeepStoa V1 SD test OK\n"
 
+#ifndef T_SD_WRITE_WALLPAPER
 static bool create_parent_dirs(char *path)
 {
     for (char *p = path + strlen(MOUNT_POINT) + 1; *p; ++p) {
@@ -195,6 +203,8 @@ static bool test_file_io(void)
     return ok;
 }
 
+#endif
+
 static sdmmc_card_t *mount_sd(void)
 {
     sdmmc_host_t host = SDMMC_HOST_DEFAULT();
@@ -260,12 +270,18 @@ void app_main(void)
     sdmmc_card_t *card = mount_sd();
     if (!card) goto fail;
     sdmmc_card_print_info(stdout, card);
+#ifndef T_SD_WRITE_WALLPAPER
     if (!test_file_io()) {
         ESP_LOGE(TAG, "file write/read verification failed");
         goto fail;
     }
+#endif
 
     ESP_LOGI(TAG, "SD TEST PASSED");
+#ifdef T_SD_WRITE_WALLPAPER
+    if (!seed_wallpaper_samples()) goto fail;
+    ESP_LOGI(TAG, "WALLPAPER PROVISIONING COMPLETE: physical SD files verified; safe to flash t_show_png");
+#else
     if (!seed_anki_samples()) {
         ESP_LOGE(TAG, "Anki sample provisioning failed");
         goto fail;
@@ -275,7 +291,23 @@ void app_main(void)
         goto fail;
     }
     if (!audit_anki_sources()) goto fail;
+#endif
+#ifdef CONFIG_T_SD_USB_MSC
+    ESP_LOGI(TAG, "Local checks complete. Starting USB disk in 5 seconds; reopen the new CDC COM port for logs.");
+    vTaskDelay(pdMS_TO_TICKS(5000));
+    err = usb_sd_start(card);
+    card = NULL;
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "USB disk setup failed: %s", esp_err_to_name(err));
+        goto fail;
+    }
+    while (1) {
+        usb_sd_process();
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+#else
     while (1) vTaskDelay(pdMS_TO_TICKS(5000));
+#endif
 
 fail:
     ESP_LOGE(TAG, "SD TEST FAILED");

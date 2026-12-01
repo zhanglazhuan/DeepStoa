@@ -23,8 +23,12 @@ void clock_view_timer_duration_text(uint16_t minutes, char *buf, size_t len)
 static void timer_tab_delete_cb(lv_event_t *e)
 {
     ClockApp *app = lv_event_get_user_data(e);
+    if (!app || !app->view) return;
+    TimerTabCtx *ctx = &app->view->timer_ctx;
+    if (!ctx->hero_box || lv_obj_get_parent(ctx->hero_box) != lv_event_get_target(e)) return;
     clock_controller_timer_ui_detach(app);
     clock_view_timer_leave(app);
+    ctx->hero_box = NULL;
 }
 
 static lv_obj_t *make_chip(lv_obj_t *parent, lv_coord_t w)

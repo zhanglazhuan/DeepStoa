@@ -359,8 +359,9 @@ static void connected_info_cb(lv_event_t *e)
     on_info_clicked(e);
 }
 
-static lv_obj_t *build_wifi_page(struct SettingsApp *app)
+static lv_obj_t *build_wifi_page(struct SettingsApp *app, void *user_data)
 {
+    (void)user_data;
     Page page = lv_page_create("Wi-Fi", true,
                                page_navigator_navigate_back, &app->view->page_nav);
     lv_obj_t *cont = page.container;
@@ -374,7 +375,7 @@ static lv_obj_t *build_wifi_page(struct SettingsApp *app)
     ViewWifiCtx *ctx = malloc(sizeof(ViewWifiCtx));
     if (!ctx) {
         ESP_LOGE(TAG, "alloc wifi ctx failed");
-        return NULL;
+        return page.screen;
     }
     memset(ctx, 0, sizeof(*ctx));
     app->view->page_nav.nav_ctx = ctx;

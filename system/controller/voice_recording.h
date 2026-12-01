@@ -15,6 +15,7 @@ esp_err_t voice_recording_start(void);
 // Asynchronous: stop, poll done, consume PCM, then release (also after errors).
 void voice_recording_stop(void);
 bool voice_recording_done(void);
+bool voice_recording_is_active(void);
 // Pointer remains valid until release. NULL until done; samples counts int16_t.
 const int16_t *voice_recording_pcm(size_t *samples);
 uint32_t voice_recording_elapsed_ms(void);

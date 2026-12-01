@@ -1,5 +1,6 @@
 // view_wallpaper: one navigable page.
 #include <string.h>
+#include <stdio.h>
 #include <lvgl.h>
 #include "lv_ui_style_guide.h"
 #include "lv_page.h"
@@ -9,6 +10,36 @@
 #include "settings_view.h"
 #include "settings_controller.h"
 #include "view_wallpaper.h"
+#include "lockscreen.h"
+#include "display_control.h"
+
+static void lock_now(lv_event_t *e) { (void)e; lockscreen_show(); }
+
+static void fit_folder_path(lv_event_t *e)
+{
+    SettingsApp *app = lv_event_get_user_data(e);
+    lv_obj_t *label = lv_event_get_target(e);
+    const char *path = app->model->wallpaper.wallpaper_folder;
+    int32_t width = lv_obj_get_content_width(label);
+    if (!path[0] || width <= 0) return;
+    const lv_font_t *font = lv_obj_get_style_text_font(label, 0);
+    int32_t spacing = lv_obj_get_style_text_letter_space(label, 0);
+    lv_point_t size;
+    lv_text_get_size(&size, path, font, spacing, 0, LV_COORD_MAX, LV_TEXT_FLAG_EXPAND);
+    char text[sizeof(app->model->wallpaper.wallpaper_folder) + 4];
+    snprintf(text, sizeof(text), "%s", path);
+    if (size.x > width) {
+        const char *tail = path;
+        do {
+            ++tail;
+            /* Keep the suffix on a UTF-8 character boundary. */
+            while (((unsigned char)*tail & 0xc0) == 0x80) ++tail;
+            snprintf(text, sizeof(text), "...%s", tail);
+            lv_text_get_size(&size, text, font, spacing, 0, LV_COORD_MAX, LV_TEXT_FLAG_EXPAND);
+        } while (*tail && size.x > width);
+    }
+    if (strcmp(lv_label_get_text(label), text) != 0) lv_label_set_text(label, text);
+}
 
 static void on_click_pick_folder(lv_event_t *e) {
     PAGE_NAVIGATE_TO((SettingsApp *)lv_event_get_user_data(e),
@@ -26,7 +57,8 @@ static void wallpaper_lock_changed(lv_event_t *e) {
         lv_obj_add_flag(slideshow_cont, LV_OBJ_FLAG_HIDDEN);
 }
 
-static lv_obj_t *build_wallpaper_page(struct SettingsApp *app) {
+static lv_obj_t *build_wallpaper_page(struct SettingsApp *app, void *user_data) {
+    (void)user_data;
     Page page = lv_page_create("Wallpaper", true, page_navigator_navigate_back, &app->view->page_nav);
     lv_obj_t *cont = page.container;
 
@@ -56,7 +88,15 @@ static lv_obj_t *build_wallpaper_page(struct SettingsApp *app) {
                         LV_EVENT_VALUE_CHANGED, app);
     lv_obj_add_event_cb(lock_dd, wallpaper_lock_changed, LV_EVENT_VALUE_CHANGED, slideshow_cont);
 
-    // Folder (stubbed — folder selector not yet ported)
+    lv_obj_t *preview = lv_button_create(cont);
+    ui_style_set_btn_secondary(preview);
+    lv_obj_set_size(preview, LV_PCT(100), UI_BTN_H_LARGE);
+    lv_obj_add_event_cb(preview, lock_now, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *preview_label = lv_label_create(preview);
+    lv_label_set_text(preview_label, "Lock screen now");
+    lv_obj_center(preview_label);
+
+    // Folder selected from the SD card.
     lv_obj_t *label_img = lv_label_create(slideshow_cont);
     lv_label_set_text(label_img, "Images");
     lv_obj_set_style_margin_top(label_img, 16, 0);
@@ -73,14 +113,21 @@ static lv_obj_t *build_wallpaper_page(struct SettingsApp *app) {
 
     lv_obj_t *folder_lbl = lv_label_create(folder);
     lv_obj_set_width(folder_lbl, LV_PCT(100));
-    /* 路径可能很长，从头截更没用 —— 用 DOT 从尾部省略，保住最有辨识度的开头 */
-    lv_label_set_long_mode(folder_lbl, LV_LABEL_LONG_DOT);
+    /* One line, preserving the end of a long path with a leading ellipsis. */
+    lv_label_set_long_mode(folder_lbl, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_text_font(folder_lbl, LV_FONT_SMALL, 0);
+    lv_obj_set_height(folder_lbl, lv_font_get_line_height(LV_FONT_SMALL));
+    lv_obj_add_event_cb(folder_lbl, fit_folder_path, LV_EVENT_SIZE_CHANGED, app);
     lv_label_set_text(folder_lbl,
                       app->model->wallpaper.wallpaper_folder[0] != '\0'
                           ? app->model->wallpaper.wallpaper_folder
                           : LV_SYMBOL_DIRECTORY "  Select image folder");
     lv_obj_align(folder_lbl, LV_ALIGN_LEFT_MID, 0, 0);
+
+    lv_obj_t *format_hint = lv_label_create(slideshow_cont);
+    lv_obj_set_style_text_font(format_hint, LV_FONT_SMALL, 0);
+    lv_label_set_text_fmt(format_hint, "PNG/JPEG, %u x %u pixels",
+        epd_display_control_get_horizontal_resolution(), epd_display_control_get_vertical_resolution());
 
     // Frequency
     lv_obj_t *label_freq = lv_label_create(slideshow_cont);

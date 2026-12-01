@@ -14,12 +14,14 @@
 #define HOME_MAX_PAGES 2
 
 static const char *TAG = "home_ui";
-static struct {
+typedef struct {
     int current_page;
     int page_count;
     lv_obj_t *grid;
     lv_coord_t icon_size;
-} s_home_ctx;
+} home_ctx_t;
+
+static home_ctx_t s_home_ctx;
 
 static void show_page(int page);
 

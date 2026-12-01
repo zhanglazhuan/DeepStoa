@@ -40,8 +40,8 @@ static void weather_start(lv_obj_t *root, lv_group_t *group)
 static void weather_stop(void)
 {
     WeatherApp *app = &g_weather_app;
-    weather_controller_deinit(app);
     weather_view_deinit(app);
+    weather_controller_deinit(app);
     weather_model_deinit(app->model);
     memset(app, 0, sizeof(*app));
 }

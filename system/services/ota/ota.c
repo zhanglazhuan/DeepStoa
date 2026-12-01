@@ -38,7 +38,7 @@ typedef struct {
     char error[128];
 } ota_job_t;
 
-static struct {
+typedef struct {
     QueueHandle_t results;
     lv_timer_t *poll;
     ota_job_t *active;
@@ -50,7 +50,9 @@ static struct {
     bool boot_pending;
     bool system_ready;
     int64_t confirm_after_us;
-} s_ota_ctx;
+} ota_ctx_t;
+
+static ota_ctx_t s_ota_ctx;
 static atomic_int s_progress;
 static atomic_bool s_verifying;
 

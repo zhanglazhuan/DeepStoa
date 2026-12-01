@@ -18,69 +18,49 @@
 
 static const char *TAG = "settings_ctrl_wifi";
 
-#define WORKER_STACK    4096
-#define WORKER_PRIO     4
-
-typedef enum {
-    REQ_ENABLE = 0,
-    REQ_DISABLE,
-    REQ_SCAN,
-    REQ_CONNECT,
-    REQ_DISCONNECT,
-    REQ_FORGET,
-} wifi_req_op_t;
-
-typedef struct {
-    wifi_req_op_t op;
-    uint32_t generation;
-    char ssid[WIFI_SSID_MAX];
-    char pwd[WIFI_PWD_MAX];
-} wifi_req_t;
+typedef wifi_operation_t wifi_req_op_t;
+#define REQ_ENABLE WIFI_OP_ENABLE
+#define REQ_DISABLE WIFI_OP_DISABLE
+#define REQ_SCAN WIFI_OP_SCAN
+#define REQ_CONNECT WIFI_OP_CONNECT
+#define REQ_DISCONNECT WIFI_OP_DISCONNECT
+#define REQ_FORGET WIFI_OP_FORGET
 
 /* 扫描完自动连"信号最强的已知网络"。
  * 只在当前没连上时做 —— 手动点"重新扫描"不该把用户从当前网络上踢走。
  * 这比"只重连最后一个"实用：从家里到公司会自己切过去。 */
 static void auto_connect_best_known(settings_model_wifi_t *w);
 
-static SettingsApp   *s_app;
-static TaskHandle_t   s_worker;
-static QueueHandle_t  s_queue;
-static lv_timer_t *s_status_timer;
-static bool s_follow_service;
-static uint32_t s_generation;
-
-/* worker 把结果写这里，再 lv_async_call 弹回 LVGL 线程消费。
- * 同一时刻只有一个请求在跑（队列长度 1 + busy 标志），所以单份缓冲够用。 */
-static struct {
-    wifi_req_op_t op;
+typedef struct {
+    SettingsApp *app;
+    lv_timer_t *status_timer;
+    bool follow_service;
     uint32_t generation;
-    bool          ok;
-    char          err[64];
-    wifi_ap_record_t recs[WIFI_SCAN_MAX];
-    uint16_t      found;
-} s_result;
+} settings_wifi_ctx_t;
+
+static settings_wifi_ctx_t s_settings_wifi_ctx;
 
 /* ── LVGL 线程：把结果落到 model 并刷新 UI ─────────────────────────── */
 
 static void refresh_ui(void)
 {
-    if (!s_app || !s_app->view) return;
-    settings_view_wifi_update_visibility(s_app);
-    settings_view_wifi_update_connected(s_app);
-    settings_view_wifi_update_scanned_list(s_app);
+    if (!s_settings_wifi_ctx.app || !s_settings_wifi_ctx.app->view) return;
+    settings_view_wifi_update_visibility(s_settings_wifi_ctx.app);
+    settings_view_wifi_update_connected(s_settings_wifi_ctx.app);
+    settings_view_wifi_update_scanned_list(s_settings_wifi_ctx.app);
 }
 
 static void apply_result_cb(void *arg)
 {
-    (void)arg;
-    if (!s_app || !s_app->model || s_result.generation != s_generation) return;
-    settings_model_wifi_t *w = &s_app->model->wifi;
+    const wifi_service_result_t *result = arg;
+    if (!s_settings_wifi_ctx.app || !s_settings_wifi_ctx.app->model || result->token != s_settings_wifi_ctx.generation) return;
+    settings_model_wifi_t *w = &s_settings_wifi_ctx.app->model->wifi;
 
     w->busy = false;
     w->busy_text[0] = '\0';
-    snprintf(w->last_error, sizeof(w->last_error), "%s", s_result.ok ? "" : s_result.err);
+    snprintf(w->last_error, sizeof(w->last_error), "%s", result->error == ESP_OK ? "" : "Wi-Fi operation failed. Please retry.");
 
-    switch (s_result.op) {
+    switch (result->operation) {
     case REQ_ENABLE:
         w->enabled = wifi_manager_is_radio_on();
         w->state = wifi_is_connected() ? WIFI_UI_CONNECTED : WIFI_UI_DISCONNECTED;
@@ -99,8 +79,8 @@ static void apply_result_cb(void *arg)
 
     case REQ_SCAN:
         w->scanned_count = 0;
-        for (uint16_t i = 0; i < s_result.found && w->scanned_count < WIFI_SCAN_MAX; i++) {
-            const wifi_ap_record_t *r = &s_result.recs[i];
+        for (uint16_t i = 0; i < result->found && w->scanned_count < WIFI_SCAN_MAX; i++) {
+            const wifi_ap_record_t *r = &result->records[i];
             if (r->ssid[0] == '\0') continue;              /* 隐藏 SSID，跳过 */
 
             /* 同名 AP（多个 band / mesh 节点）只留信号最强的那个 */
@@ -128,7 +108,7 @@ static void apply_result_cb(void *arg)
         break;
 
     case REQ_CONNECT:
-        if (s_result.ok) {
+        if ((result->error == ESP_OK)) {
             w->state = WIFI_UI_CONNECTED;
             wifi_get_info(&w->current);
         } else {
@@ -147,87 +127,22 @@ static void apply_result_cb(void *arg)
     refresh_ui();
 }
 
-/* ── worker 任务：只干阻塞活，不碰 model / LVGL ───────────────────── */
-
-static void worker_task(void *arg)
-{
-    (void)arg;
-    wifi_req_t req;
-
-    for (;;) {
-        if (xQueueReceive(s_queue, &req, portMAX_DELAY) != pdTRUE) continue;
-
-        memset(&s_result, 0, sizeof(s_result));
-        s_result.op = req.op;
-        s_result.generation = req.generation;
-        esp_err_t err = ESP_OK;
-
-        wifi_service_begin();
-        switch (req.op) {
-        case REQ_ENABLE:
-            err = wifi_service_set_enabled(true);
-            break;
-
-        case REQ_DISABLE:
-            err = wifi_service_set_enabled(false);
-            break;
-
-        case REQ_SCAN:
-            err = wifi_scan(s_result.recs, WIFI_SCAN_MAX, &s_result.found, 0);
-            break;
-
-        case REQ_CONNECT:
-            /* Honor the selected SSID, including open networks with an empty password. */
-            err = wifi_connect(req.ssid, req.pwd);
-            break;
-
-        case REQ_DISCONNECT:
-            err = wifi_disconnect();
-            break;
-
-        case REQ_FORGET:
-            err = wifi_forget(req.ssid);
-            break;
-        }
-
-        wifi_service_end();
-        s_result.ok = (err == ESP_OK);
-        if (!s_result.ok) {
-            /* 文案面向用户，具体错误码进日志 */
-            const char *msg;
-            switch (req.op) {
-            case REQ_SCAN:    msg = "Scan failed, try again";       break;
-            case REQ_CONNECT: msg = "Connection failed; check Wi-Fi and retry"; break;
-            case REQ_ENABLE:  msg = "Could not turn on Wi-Fi";        break;
-            default:          msg = "Operation failed";              break;
-            }
-            snprintf(s_result.err, sizeof(s_result.err), "%s", msg);
-            ESP_LOGW(TAG, "op=%d failed: %s", (int)req.op, esp_err_to_name(err));
-        }
-
-        lv_async_call(apply_result_cb, NULL);
-    }
-}
-
 /* ── 请求入队 ─────────────────────────────────────────────────────── */
 
 static void submit(wifi_req_op_t op, const char *ssid, const char *pwd,
                    const char *busy_text)
 {
-    if (!s_app || !s_app->model || !s_queue) return;
-    settings_model_wifi_t *w = &s_app->model->wifi;
+    if (!s_settings_wifi_ctx.app || !s_settings_wifi_ctx.app->model) return;
+    settings_model_wifi_t *w = &s_settings_wifi_ctx.app->model->wifi;
 
     if (w->busy) {
         ESP_LOGW(TAG, "busy, ignoring op=%d", (int)op);
         return;
     }
 
-    wifi_req_t req = { .op = op, .generation = s_generation };
-    if (ssid) snprintf(req.ssid, sizeof(req.ssid), "%s", ssid);
-    if (pwd)  snprintf(req.pwd,  sizeof(req.pwd),  "%s", pwd);
-
-    if (xQueueSend(s_queue, &req, 0) != pdTRUE) {
-        ESP_LOGE(TAG, "queue full");
+    if (wifi_service_submit(op, s_settings_wifi_ctx.generation, ssid, pwd) != ESP_OK) {
+        snprintf(w->last_error, sizeof(w->last_error), "Wi-Fi request queue is busy");
+        refresh_ui();
         return;
     }
 
@@ -253,15 +168,15 @@ void settings_controller_wifi_toggle(lv_event_t *e)
 
 void settings_controller_wifi_scan(void)
 {
-    if (!s_app || !s_app->model || !s_app->model->wifi.enabled) return;
+    if (!s_settings_wifi_ctx.app || !s_settings_wifi_ctx.app->model || !s_settings_wifi_ctx.app->model->wifi.enabled) return;
     submit(REQ_SCAN, NULL, NULL, "Scanning...");
 }
 
 void settings_controller_wifi_connect(const char *ssid, const char *password)
 {
-    if (!s_app || !s_app->model || !ssid) return;
+    if (!s_settings_wifi_ctx.app || !s_settings_wifi_ctx.app->model || !ssid) return;
 
-    settings_model_wifi_t *w = &s_app->model->wifi;
+    settings_model_wifi_t *w = &s_settings_wifi_ctx.app->model->wifi;
     snprintf(w->pending_ssid, sizeof(w->pending_ssid), "%s", ssid);
     w->state = WIFI_UI_CONNECTING;
     snprintf(w->current.ssid, sizeof(w->current.ssid), "%s", ssid);
@@ -304,7 +219,7 @@ static void auto_connect_best_known(settings_model_wifi_t *w)
 
 bool settings_controller_wifi_busy(void)
 {
-    return (s_app && s_app->model) ? s_app->model->wifi.busy : false;
+    return (s_settings_wifi_ctx.app && s_settings_wifi_ctx.app->model) ? s_settings_wifi_ctx.app->model->wifi.busy : false;
 }
 
 bool settings_controller_wifi_is_saved(const char *ssid)
@@ -325,15 +240,17 @@ bool settings_controller_wifi_is_saved(const char *ssid)
 static void sync_service_status(lv_timer_t *timer)
 {
     (void)timer;
-    if (!s_app || !s_app->model) return;
-    settings_model_wifi_t *w = &s_app->model->wifi;
-    if (w->busy && !s_follow_service) return;
+    wifi_service_result_t result;
+    while (wifi_service_try_take_result(&result)) apply_result_cb(&result);
+    if (!s_settings_wifi_ctx.app || !s_settings_wifi_ctx.app->model) return;
+    settings_model_wifi_t *w = &s_settings_wifi_ctx.app->model->wifi;
+    if (w->busy && !s_settings_wifi_ctx.follow_service) return;
     bool busy = wifi_service_busy();
     bool enabled = wifi_manager_is_radio_on();
     int state = wifi_is_connected() ? WIFI_UI_CONNECTED :
                 (busy && enabled ? WIFI_UI_CONNECTING : WIFI_UI_DISCONNECTED);
     bool changed = w->enabled != enabled || w->state != state || w->busy != busy;
-    s_follow_service = busy;
+    s_settings_wifi_ctx.follow_service = busy;
     w->enabled = enabled;
     w->state = state;
     w->busy = busy;
@@ -345,36 +262,18 @@ static void sync_service_status(lv_timer_t *timer)
 
 void settings_controller_wifi_init(struct SettingsApp *app)
 {
-    ++s_generation;
-    s_app = app;
-    s_follow_service = false;
-    if (!s_status_timer) s_status_timer = lv_timer_create(sync_service_status, 500, NULL);
+    ++s_settings_wifi_ctx.generation;
+    s_settings_wifi_ctx.app = app;
+    s_settings_wifi_ctx.follow_service = false;
+    if (!s_settings_wifi_ctx.status_timer) s_settings_wifi_ctx.status_timer = lv_timer_create(sync_service_status, 500, NULL);
     sync_service_status(NULL);
-    if (s_worker) return;   /* Worker survives Settings close/reopen. */
-
-    s_queue = xQueueCreate(2, sizeof(wifi_req_t));
-    if (!s_queue) {
-        ESP_LOGE(TAG, "queue alloc failed");
-        return;
-    }
-    if (xTaskCreate(worker_task, "wifi_ui", WORKER_STACK, NULL,
-                    WORKER_PRIO, &s_worker) != pdPASS) {
-        ESP_LOGE(TAG, "worker task create failed");
-        vQueueDelete(s_queue);
-        s_queue = NULL;
-        return;
-    }
-
-
 }
 
 void settings_controller_wifi_deinit(void)
 {
-    /* worker 和队列刻意不销毁：Settings app 可能被反复开关，
-     * 而正在进行的连接不该因为退出设置页就被打断。
-     * 只是断开和 app 的联系，避免回调里碰到已释放的 model。 */
-    if (s_status_timer) { lv_timer_delete(s_status_timer); s_status_timer = NULL; }
-    s_follow_service = false;
-    ++s_generation;
-    s_app = NULL;
+    /* Only UI resources belong to Settings; the system owns all network jobs. */
+    if (s_settings_wifi_ctx.status_timer) { lv_timer_delete(s_settings_wifi_ctx.status_timer); s_settings_wifi_ctx.status_timer = NULL; }
+    s_settings_wifi_ctx.follow_service = false;
+    ++s_settings_wifi_ctx.generation;
+    s_settings_wifi_ctx.app = NULL;
 }

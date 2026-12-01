@@ -1,3 +1,4 @@
+#include "esp_err.h"
 /*
  * NomadCast — Application Manager (adapted from EPOS/Zephyr)
  *
@@ -71,7 +72,7 @@ typedef struct application_t {
  * ======================================================================== */
 
 /** @brief Initialize the application manager. Call once at boot. */
-void app_manager_init(void);
+esp_err_t app_manager_init(void);
 
 /**
  * @brief Register an application.
@@ -91,7 +92,10 @@ int app_manager_show(on_app_manager_close_fn close_cb, lv_obj_t *root,
                      lv_group_t *group, const char *app_name);
 
 /** @brief Force-stop the currently running app. */
+/* Synchronous teardown: LVGL thread, outside widget event callbacks. */
 void app_manager_delete(void);
+/* Force close at the next LVGL timer turn; safe from widget callbacks. */
+void app_manager_close(void);
 
 /** @brief Request the current app to close (via its back_func). */
 void app_manager_exit_app(void);

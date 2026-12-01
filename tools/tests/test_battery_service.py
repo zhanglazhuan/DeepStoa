@@ -119,23 +119,30 @@ int main(void) {
     assert(battery_get_percent() == -1);
     battery_init();
     assert(events == 1 && last_event.percent == 88 && last_event.charging && last_event.charging_known);
+    assert(last_event.usb_known && last_event.usb_connected);
+    assert(battery_usb_is_known() && battery_usb_is_connected());
     assert(units == 1 && reads == 32 && timer.period == 5000);
     battery_init(); assert(units == 1 && timers == 1);
     now = 5000000; timer.cb(&timer); assert(events == 1 && reads == 32);
     port_value = 1; timer.cb(&timer); // USB absent; CHAG alone must not mean charging.
     assert(events == 2 && !battery_is_charging() && battery_charging_is_known());
+    assert(battery_usb_is_known() && !battery_usb_is_connected());
     i2c_ok = false; timer.cb(&timer);
     assert(events == 3 && !last_event.charging_known && battery_get_percent() == 88);
+    assert(!battery_usb_is_known() && !battery_usb_is_connected());
     i2c_ok = true; port_value = 2; timer.cb(&timer); // USB present, CHAG inactive.
     assert(events == 4 && !last_event.charging && last_event.charging_known);
+    assert(battery_usb_is_connected()); // Full charger can release CHAG without unplugging.
     port_value = 0; timer.cb(&timer); assert(events == 5 && last_event.charging);
-    now = 60000000; adc_mv = 1900; timer.cb(&timer);
+    now = 60000000; timer.cb(&timer); assert(reads == 32); // No 60-second voltage sampling.
+    now = 299000000; timer.cb(&timer); assert(reads == 32);
+    now = 300000000; adc_mv = 1900; timer.cb(&timer);
     assert(events == 6 && battery_get_percent() == 60 && reads == 64);
-    now = 120000000; fail_reads = 32; timer.cb(&timer);
+    now = 600000000; fail_reads = 32; timer.cb(&timer);
     assert(events == 6 && battery_get_percent() == 60);
-    now = 125000000; adc_mv = 2100; timer.cb(&timer);
+    now = 605000000; adc_mv = 2100; timer.cb(&timer);
     assert(events == 7 && battery_get_percent() == 100);
-    now = 185000000; adc_mv = 2400; timer.cb(&timer); // Implausible voltage preserves last valid sample.
+    now = 905000000; adc_mv = 2400; timer.cb(&timer); // Implausible voltage preserves last valid sample.
     assert(events == 7 && battery_get_percent() == 100);
 
     lv_obj_t label = {0}, image = {0}, charge = {.hidden = true};
@@ -159,6 +166,14 @@ int main(void) {
     calibration_ok = true; timer_ok = false; battery_init();
     assert(!s_battery_ctx.initialized && !s_battery_ctx.adc && !s_battery_ctx.cali);
     timer_ok = true; battery_init(); assert(s_battery_ctx.initialized);
+    adc_mv = 2000; port_value = 2; timer.cb(&timer); // Valid voltage; charger full, CHAG inactive.
+    unsigned usb_events = events, usb_reads = reads;
+    port_value = 3; timer.cb(&timer); // Unplug with no charge/percentage change.
+    assert(events == usb_events + 1 && !last_event.usb_connected && last_event.usb_known);
+    assert(!last_event.charging && reads == usb_reads);
+    timer.cb(&timer); assert(events == usb_events + 1); // Identical snapshots stay silent.
+    port_value = 2; timer.cb(&timer); // Cable presence alone is a recovery event.
+    assert(events == usb_events + 2 && last_event.usb_connected && !last_event.charging);
     puts("PASS: V1.1 pins, sampling periods, charge polarity, events, error handling, icon boundaries and no redundant redraw");
 }
 '''

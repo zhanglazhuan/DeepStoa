@@ -155,10 +155,6 @@ static lv_obj_t* build_study_page(AnkiApp* app, void* user_data) {
     bool has_card = anki_model_load_next_card(m);
     CardPayload *payload = &m->current_card_payload;
 
-    if (app->view->page_nav.nav_ctx != NULL) {
-        free(app->view->page_nav.nav_ctx);
-        app->view->page_nav.nav_ctx = NULL;
-    }
     AnkiViewStudyCtx* study_ctx = malloc(sizeof(AnkiViewStudyCtx));
     if (!study_ctx) {
         lv_obj_t *error = lv_label_create(page.container);

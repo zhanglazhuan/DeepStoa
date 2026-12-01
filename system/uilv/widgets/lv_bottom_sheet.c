@@ -19,6 +19,8 @@ static void close_btn_event_cb(lv_event_t * e) {
 }
 
 static void overlay_event_cb(lv_event_t * e) {
+    lv_bottom_sheet_t *bs = lv_event_get_user_data(e);
+    if (!bs->dismissible) return;
     lv_obj_t * target = lv_event_get_target(e);
     if (target == lv_event_get_current_target(e)) {
         lv_obj_delete_async(target);
@@ -29,6 +31,7 @@ lv_bottom_sheet_t * lv_bottom_sheet_create(lv_obj_t * parent) {
     lv_bottom_sheet_t * bs = lv_malloc(sizeof(lv_bottom_sheet_t));
     if (!bs) return NULL;
     memset(bs, 0, sizeof(lv_bottom_sheet_t));
+    bs->dismissible = true;
 
     if (!parent) parent = lv_screen_active();
 
@@ -91,6 +94,8 @@ lv_obj_t * lv_bottom_sheet_add_header(lv_bottom_sheet_t * bs, const char * title
     }
 
     lv_obj_t * cb = lv_button_create(bs->header);
+    bs->close_button = cb;
+    if (!bs->dismissible) lv_obj_add_flag(cb, LV_OBJ_FLAG_HIDDEN);
     lv_obj_set_size(cb, 40, 40);
     lv_obj_set_style_bg_opa(cb, LV_OPA_TRANSP, 0);
     lv_obj_set_style_shadow_width(cb, 0, 0);
@@ -112,4 +117,13 @@ void lv_bottom_sheet_set_height(lv_bottom_sheet_t * bs, lv_coord_t height) {
 
 void lv_bottom_sheet_close(lv_bottom_sheet_t * bs) {
     if (bs && bs->overlay) lv_obj_delete_async(bs->overlay);
+}
+
+void lv_bottom_sheet_set_dismissible(lv_bottom_sheet_t *bs, bool dismissible) {
+    if (!bs) return;
+    bs->dismissible = dismissible;
+    if (bs->close_button) {
+        if (dismissible) lv_obj_remove_flag(bs->close_button, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(bs->close_button, LV_OBJ_FLAG_HIDDEN);
+    }
 }

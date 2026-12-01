@@ -31,7 +31,6 @@ void reader_view_deinit(ReaderApp *app) {
     if (app->view) {
         reader_view_release_media(app);
         page_navigator_deinit(&app->view->page_nav);
-        free(app->view->page_nav.registry);
         free(app->view);
         app->view = NULL;
     }

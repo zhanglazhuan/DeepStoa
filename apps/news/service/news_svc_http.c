@@ -3,7 +3,7 @@
  * @brief news_svc.h 的真实实现 —— 连自建 news 服务端（见 server/news）
  *
  * 结构：LVGL 线程投递 job 到队列 → worker task 阻塞做 HTTP + JSON →
- *       结果堆分配后 lv_async_call 弹回 LVGL 线程派发回调（契约 1）。
+ *       结果通过有界队列交还 LVGL 线程派发，退出时异步收尾。
  *
  * 服务端接口（server/news/app.py）：
  *   GET /api/news?page=1&page_size=6
@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdatomic.h>
 #include <lvgl.h>
 #include "esp_log.h"
 #include "esp_http_client.h"
@@ -80,19 +81,29 @@ typedef struct {
     char                 *content;      /* 堆上，派发后 free */
 } http_result_t;
 
-static QueueHandle_t      s_queue;
-static TaskHandle_t       s_task;
-static SemaphoreHandle_t  s_stopped;
+/* The error envelope carries request metadata even if result allocation fails. */
+typedef struct {
+    http_result_t *result;
+    http_job_t failed_job;
+} http_delivery_t;
 
-/* abort 列表只在 LVGL 线程读写（news_svc_abort 与派发回调都在该线程），无需加锁 */
 #define ABORT_SLOTS 4
-static uint32_t s_aborted[ABORT_SLOTS];
+typedef struct {
+    QueueHandle_t queue, results;
+    TaskHandle_t task;
+    lv_timer_t *poll;
+    atomic_bool closing, finished;
+    bool wanted;
+    uint32_t aborted[ABORT_SLOTS]; /* LVGL thread only. */
+} news_http_ctx_t;
+
+static news_http_ctx_t s_news_http_ctx;
 
 static bool take_aborted(uint32_t req_id)
 {
     for (int i = 0; i < ABORT_SLOTS; i++) {
-        if (s_aborted[i] == req_id && req_id != 0) {
-            s_aborted[i] = 0;
+        if (s_news_http_ctx.aborted[i] == req_id && req_id != 0) {
+            s_news_http_ctx.aborted[i] = 0;
             return true;
         }
     }
@@ -143,6 +154,7 @@ static bool http_get(const char *url, char **out_buf, int *out_len, news_svc_err
     if (!buf) { *err = NEWS_SVC_ERR_BUSY; goto out; }
 
     for (;;) {
+        if (atomic_load(&s_news_http_ctx.closing)) goto out;
         if (len + HTTP_RX_CHUNK + 1 > cap) {
             if (cap >= HTTP_RX_MAX) {
                 ESP_LOGE(TAG, "response over %d bytes, giving up", HTTP_RX_MAX);
@@ -261,14 +273,26 @@ static void deliver_cb(void *arg)
 }
 
 /** 结果一定要走这里，保证契约 2：每个请求恰好回调一次。 */
+static bool post_delivery(const http_delivery_t *delivery)
+{
+    while (!atomic_load(&s_news_http_ctx.closing)) {
+        if (xQueueSend(s_news_http_ctx.results, delivery, pdMS_TO_TICKS(100)) == pdTRUE) return true;
+    }
+    return false;
+}
+
+static void post_allocation_failure(const http_job_t *job)
+{
+    http_delivery_t delivery = {.failed_job = *job};
+    (void)post_delivery(&delivery);
+}
+
 static void post_result(http_result_t *res)
 {
-    if (lv_async_call(deliver_cb, res) != LV_RESULT_OK) {
-        ESP_LOGE(TAG, "lv_async_call failed, dropping req %lu",
-                 (unsigned long)res->req_id);
-        free(res->content);
-        free(res);
-    }
+    http_delivery_t delivery = {.result = res};
+    if (post_delivery(&delivery)) return;
+    free(res->content);
+    free(res);
 }
 
 /* ── worker task ──────────────────────────────────────────────────────── */
@@ -278,7 +302,8 @@ static void run_job(const http_job_t *job)
     http_result_t *res = calloc(1, sizeof(http_result_t));
     if (!res) {
         ESP_LOGE(TAG, "no memory for result of req %lu", (unsigned long)job->req_id);
-        return;   /* 内存都没有了，只能丢；调用方的超时由 UI 上的刷新兜底 */
+        post_allocation_failure(job);
+        return;
     }
     res->kind      = job->kind;
     res->req_id    = job->req_id;
@@ -319,56 +344,81 @@ static void http_task(void *arg)
 {
     (void)arg;
     http_job_t job;
-    for (;;) {
-        if (xQueueReceive(s_queue, &job, portMAX_DELAY) != pdTRUE) continue;
-        if (job.kind == JOB_STOP) break;
+    while (!atomic_load(&s_news_http_ctx.closing)) {
+        if (xQueueReceive(s_news_http_ctx.queue, &job, portMAX_DELAY) != pdTRUE) continue;
+        if (job.kind == JOB_STOP || atomic_load(&s_news_http_ctx.closing)) break;
         run_job(&job);
     }
-    xSemaphoreGive(s_stopped);
+    atomic_store(&s_news_http_ctx.finished, true);
     vTaskDelete(NULL);
 }
 
-/* ── 公开 API ─────────────────────────────────────────────────────────── */
+static void poll_results(lv_timer_t *timer)
+{
+    bool finished = atomic_load(&s_news_http_ctx.finished);
+    http_delivery_t delivery;
+    while (xQueueReceive(s_news_http_ctx.results, &delivery, 0) == pdTRUE) {
+        http_result_t *result = delivery.result;
+        if (atomic_load(&s_news_http_ctx.closing)) {
+            if (result) { free(result->content); free(result); }
+        } else if (result) deliver_cb(result);
+        else {
+            http_job_t *job = &delivery.failed_job;
+            if (take_aborted(job->req_id)) continue;
+            if (job->kind == JOB_LIST)
+                job->list_cb(job->req_id, NULL, 0, false, NEWS_SVC_ERR_BUSY, job->user_data);
+            else job->detail_cb(job->req_id, NULL, NEWS_SVC_ERR_BUSY, job->user_data);
+        }
+    }
+    if (!finished) return;
+    /* The worker no longer accesses either queue. Do not free them on a join timeout. */
+    vQueueDelete(s_news_http_ctx.queue);
+    vQueueDelete(s_news_http_ctx.results);
+    s_news_http_ctx.queue = s_news_http_ctx.results = NULL;
+    s_news_http_ctx.task = NULL;
+    s_news_http_ctx.poll = NULL;
+    lv_timer_delete(timer);
+    if (s_news_http_ctx.wanted) news_svc_init();
+}
 
 void news_svc_init(void)
 {
-    if (s_task) return;
-
-    memset(s_aborted, 0, sizeof(s_aborted));
-    s_queue   = xQueueCreate(HTTP_QUEUE_DEPTH, sizeof(http_job_t));
-    s_stopped = xSemaphoreCreateBinary();
-    if (!s_queue || !s_stopped) {
-        ESP_LOGE(TAG, "failed to create queue/semaphore");
-        return;
-    }
+    s_news_http_ctx.wanted = true;
+    if (s_news_http_ctx.task) return; /* A closing worker drains before a new session. */
+    atomic_store(&s_news_http_ctx.closing, false);
+    atomic_store(&s_news_http_ctx.finished, false);
+    memset(s_news_http_ctx.aborted, 0, sizeof(s_news_http_ctx.aborted));
+    s_news_http_ctx.queue = xQueueCreate(HTTP_QUEUE_DEPTH, sizeof(http_job_t));
+    s_news_http_ctx.results = xQueueCreate(1, sizeof(http_delivery_t));
+    s_news_http_ctx.poll = lv_timer_create(poll_results, 50, NULL);
+    if (!s_news_http_ctx.queue || !s_news_http_ctx.results || !s_news_http_ctx.poll) goto failed;
     if (xTaskCreate(http_task, "news_http", HTTP_TASK_STACK, NULL,
-                    HTTP_TASK_PRIO, &s_task) != pdPASS) {
-        ESP_LOGE(TAG, "failed to create worker task");
-        s_task = NULL;
-        return;
-    }
-    ESP_LOGI(TAG, "http news source ready, base=%s", NEWS_API_BASE);
+                   HTTP_TASK_PRIO, &s_news_http_ctx.task) == pdPASS) return;
+failed:
+    if (s_news_http_ctx.poll) lv_timer_delete(s_news_http_ctx.poll);
+    if (s_news_http_ctx.queue) vQueueDelete(s_news_http_ctx.queue);
+    if (s_news_http_ctx.results) vQueueDelete(s_news_http_ctx.results);
+    s_news_http_ctx.poll = NULL;
+    s_news_http_ctx.queue = s_news_http_ctx.results = NULL;
+    s_news_http_ctx.task = NULL;
+    ESP_LOGE(TAG, "Cannot initialize HTTP news worker");
 }
 
 void news_svc_deinit(void)
 {
-    if (!s_task) return;
-
-    http_job_t stop = { .kind = JOB_STOP };
-    xQueueSend(s_queue, &stop, portMAX_DELAY);
-    xSemaphoreTake(s_stopped, pdMS_TO_TICKS(NEWS_SVC_TIMEOUT_MS + 1000));
-
-    vQueueDelete(s_queue);
-    vSemaphoreDelete(s_stopped);
-    s_queue   = NULL;
-    s_stopped = NULL;
-    s_task    = NULL;
+    s_news_http_ctx.wanted = false;
+    if (!s_news_http_ctx.task) return;
+    atomic_store(&s_news_http_ctx.closing, true);
+    http_job_t stop = {.kind = JOB_STOP};
+    /* If full, queued jobs already wake the worker, which checks closing before
+     * starting another request. No UI wait or premature task deletion. */
+    (void)xQueueSend(s_news_http_ctx.queue, &stop, 0);
 }
 
 static bool submit(const http_job_t *job)
 {
-    if (!s_queue) return false;
-    return xQueueSend(s_queue, job, 0) == pdTRUE;
+    if (!s_news_http_ctx.queue || atomic_load(&s_news_http_ctx.closing)) return false;
+    return xQueueSend(s_news_http_ctx.queue, job, 0) == pdTRUE;
 }
 
 void news_svc_fetch_list(uint32_t req_id, uint16_t page, uint16_t page_size,
@@ -411,8 +461,8 @@ void news_svc_abort(uint32_t req_id)
 {
     if (req_id == 0) return;
     for (int i = 0; i < ABORT_SLOTS; i++) {
-        if (s_aborted[i] == 0) {
-            s_aborted[i] = req_id;
+        if (s_news_http_ctx.aborted[i] == 0) {
+            s_news_http_ctx.aborted[i] = req_id;
             ESP_LOGI(TAG, "abort req=%lu", (unsigned long)req_id);
             return;
         }

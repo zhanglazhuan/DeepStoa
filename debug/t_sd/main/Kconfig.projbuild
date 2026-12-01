@@ -1,0 +1,9 @@
+menu "DeepStoa SD test"
+config T_SD_USB_MSC
+    bool "Expose SD card as a USB disk after local tests"
+    default y
+    help
+        Unmounts the local FAT filesystem before exporting the SD card to USB.
+        Enumerates MSC plus CDC serial on the native GPIO19/GPIO20 USB port.
+        Device-side SD access remains disabled until reboot.
+endmenu

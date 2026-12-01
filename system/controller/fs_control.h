@@ -18,6 +18,7 @@ extern "C" {
 /** Mount the SD card. Call once after AW9523 initialization. */
 esp_err_t fs_control_init(void);
 void      fs_control_deinit(void);
+esp_err_t fs_control_unmount(void);
 
 bool      fs_control_is_mounted(void);
 

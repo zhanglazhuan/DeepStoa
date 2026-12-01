@@ -66,7 +66,7 @@ static void open_num_input_sheet(AnkiApp *app, const NumInputSheetCfg *cfg) {
         return;
     }
     ctx->sheet = (lv_obj_t *)sheet;
-    lv_obj_add_event_cb((lv_obj_t *)sheet, sheet_delete_cb, LV_EVENT_DELETE, ctx);
+    lv_obj_add_event_cb(sheet->overlay, sheet_delete_cb, LV_EVENT_DELETE, ctx);
     lv_bottom_sheet_add_header(sheet, cfg->title);
 
     lv_obj_t *content = lv_bottom_sheet_get_content(sheet);

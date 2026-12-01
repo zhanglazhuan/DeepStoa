@@ -23,7 +23,6 @@ bool weather_view_init(WeatherApp *app)
 void weather_view_deinit(WeatherApp *app)
 {
     if (!app || !app->view) return;
-    free(app->view->page_nav.registry);
     page_navigator_deinit(&app->view->page_nav);
     free(app->view);
     app->view = NULL;

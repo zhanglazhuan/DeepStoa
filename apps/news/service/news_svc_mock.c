@@ -273,6 +273,12 @@ static void mock_fire_cb(lv_timer_t *t)
 static void schedule(mock_req_t *r, uint32_t delay_ms)
 {
     r->timer = lv_timer_create(mock_fire_cb, delay_ms, r);
+    if (!r->timer) {
+        r->err = NEWS_SVC_ERR_BUSY;
+        if (r->kind == REQ_LIST) fire_list(r);
+        else fire_detail(r);
+        return;
+    }
     lv_timer_set_repeat_count(r->timer, 1);
 }
 

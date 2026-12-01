@@ -20,11 +20,13 @@ idf_component_register(
         "display_gdem_backend.c"
         "display_control.c"
         "touch_control.c"
+        "wake_key.c"
         "sd_control.c"
         "fs_control.c"
         "vibration_control.c"
         "voice_recording.c"
         "app_storage.c"
+        "sd_access_guard.c"
     INCLUDE_DIRS
         "${FDB_ROOT}/inc"
         "${FDB_ROOT}/port/fal/inc"
@@ -47,3 +49,8 @@ idf_component_register(
 )
 
 idf_build_set_property(COMPILE_OPTIONS "-Wno-error=maybe-uninitialized" APPEND)
+
+# Track open SD handles and block new operations before transferring ownership.
+foreach(func _open_r _close_r opendir closedir _stat_r _unlink_r _rename_r _link_r mkdir rmdir access truncate utime)
+    target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=${func}")
+endforeach()

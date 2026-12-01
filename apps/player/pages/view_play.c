@@ -352,7 +352,8 @@ static void page_delete_cb(lv_event_t *e)
     if (!ctx) return;
 
     if (ctx->tick) lv_timer_delete(ctx->tick);
-    if (s_ctx == ctx) s_ctx = NULL;
+    if (s_ctx != ctx) return; /* A newer page owns the shared subscription/focus. */
+    s_ctx = NULL;
 
     /* 必须取消订阅：服务还活着，但本页面马上就被释放了 */
     audio_service_unsubscribe(on_audio_event);
@@ -388,7 +389,7 @@ static lv_obj_t* build_player_play_page(PlayerApp* app, void* user_data)
     ViewPlayCtx *ctx = malloc(sizeof(ViewPlayCtx));
     if (!ctx) {
         ESP_LOGE(TAG, "Failed to allocate play page context");
-        return NULL;
+        return page.screen;
     }
     memset(ctx, 0, sizeof(ViewPlayCtx));
     app->view->page_nav.nav_ctx = ctx;

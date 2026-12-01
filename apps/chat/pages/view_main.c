@@ -484,6 +484,7 @@ static void main_page_delete_cb(lv_event_t *e)
     ChatApp *app = lv_event_get_user_data(e);
     if (!app || !app->view) return;
     ChatView *v = app->view;
+    if (v->chat_container && lv_obj_get_screen(v->chat_container) != lv_event_get_target(e)) return;
 
     v->chat_container = NULL;
     v->btn_record     = NULL;

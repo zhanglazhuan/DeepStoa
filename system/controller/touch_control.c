@@ -7,26 +7,38 @@
 #include "touch_control.h"
 #include "display_control.h"
 #include "ft6336.h"
+#include "aw9523.h"
+#include "deepstoa_v1.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 static const char *TAG = "touch_ctrl";
 
 lv_indev_t *touch_indev = NULL;
 lv_group_t *input_group = NULL;
-static touch_observer_t s_observer;
+typedef struct {
+    touch_observer_t observer, interceptor;
+    bool modal, suspended, hibernating;
+    int32_t x, y;
+    bool pressed;
+} touch_ctx_t;
+
+static touch_ctx_t s_touch_ctx;
+void touch_control_set_modal(bool modal) { s_touch_ctx.modal = modal; }
+bool touch_control_is_modal(void) { return s_touch_ctx.modal; }
+void touch_control_set_interceptor(touch_observer_t interceptor) { s_touch_ctx.interceptor = interceptor; }
 
 void touch_control_set_observer(touch_observer_t observer)
 {
-    s_observer = observer;
+    s_touch_ctx.observer = observer;
 }
-
-// Touch context (updated by ft6336_read)
-static struct {
-    int32_t x, y;
-    bool pressed;
-} s_touch_ctx;
 
 static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
 {
+    if (s_touch_ctx.suspended) {
+        data->state = LV_INDEV_STATE_RELEASED;
+        return;
+    }
     static ft6336_touch_data_t td;
     if (ft6336_read(&td) == ESP_OK && td.count > 0) {
         s_touch_ctx.x = td.points[0].x;
@@ -58,7 +70,8 @@ static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
     data->point.x = lx;
     data->point.y = ly;
     data->state = s_touch_ctx.pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
-    if (s_observer && s_observer(&data->point, s_touch_ctx.pressed)) {
+    if (!s_touch_ctx.modal && ((s_touch_ctx.interceptor && s_touch_ctx.interceptor(&data->point, s_touch_ctx.pressed)) ||
+        (s_touch_ctx.observer && s_touch_ctx.observer(&data->point, s_touch_ctx.pressed)))) {
         lv_indev_wait_release(indev);
     }
 }
@@ -77,8 +90,35 @@ void touch_control_init(void)
     lv_indev_set_group(touch_indev, input_group);
 }
 
-void touch_control_set_power(bool on)
+esp_err_t touch_control_set_power(bool on)
 {
-    // FT6336 power control via I2C sleep command
-    ft6336_sleep(!on);
+    if (!touch_indev) return ESP_ERR_INVALID_STATE;
+    if (!on) {
+        if (s_touch_ctx.suspended && s_touch_ctx.hibernating) return ESP_OK;
+        s_touch_ctx.suspended = true;
+        s_touch_ctx.pressed = false;
+        lv_indev_enable(touch_indev, false);
+        lv_indev_reset(touch_indev, NULL);
+        lv_timer_pause(lv_indev_get_read_timer(touch_indev));
+        esp_err_t err = ft6336_sleep(true);
+        s_touch_ctx.hibernating = err == ESP_OK;
+        if (err != ESP_OK) ESP_LOGW(TAG, "Touch sleep failed; input remains disabled: %s", esp_err_to_name(err));
+        return err;
+    }
+    if (!s_touch_ctx.suspended) return ESP_OK;
+    if (!aw9523_get_i2c_bus()) return ESP_ERR_INVALID_STATE;
+    /* Hibernation cannot be undone by assuming the I2C port is still awake. */
+    aw9523_set_pin(DEEPV1_AW_PIN_TOUCH_RST, 0);
+    vTaskDelay(pdMS_TO_TICKS(10));
+    aw9523_set_pin(DEEPV1_AW_PIN_TOUCH_RST, 1);
+    vTaskDelay(pdMS_TO_TICKS(350));
+    s_touch_ctx.hibernating = false;
+    esp_err_t err = ft6336_sleep(false);
+    if (err != ESP_OK) { ESP_LOGE(TAG, "Touch wake failed: %s", esp_err_to_name(err)); return err; }
+    s_touch_ctx.suspended = false;
+    lv_indev_reset(touch_indev, NULL);
+    lv_indev_wait_release(touch_indev);
+    lv_timer_resume(lv_indev_get_read_timer(touch_indev));
+    lv_indev_enable(touch_indev, true);
+    return ESP_OK;
 }

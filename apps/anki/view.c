@@ -41,7 +41,6 @@ bool anki_view_init(AnkiApp *app) {
 void anki_view_deinit(AnkiApp *app) {
     if (app->view) {
         page_navigator_deinit(&app->view->page_nav);
-        free(app->view->page_nav.registry);
         free(app->view);
         app->view = NULL;
     }

@@ -24,6 +24,7 @@ extern struct fdb_kvdb g_kvdb;
 void settings_model_init(struct SettingsApp *app)
 {
     app->model = (SettingsModel *)malloc(sizeof(SettingsModel));
+    if (!app->model) return;
     memset(app->model, 0, sizeof(SettingsModel));
 
     struct fdb_blob blob;
@@ -116,6 +117,7 @@ void settings_model_save_general(struct SettingsApp *app)
     app_storage_set_blob("settings", CFG_KEY_DATETIME, &blob);
 
     ESP_LOGI(TAG, "General settings saved to SD");
+    lockscreen_set_preferences(&app->model->wallpaper);
 }
 
 void settings_model_save_battery(struct SettingsApp *app)
@@ -124,6 +126,7 @@ void settings_model_save_battery(struct SettingsApp *app)
     fdb_blob_make(&blob, &app->model->battery, sizeof(app->model->battery));
     app_storage_set_blob("settings", CFG_KEY_BATTERY, &blob);
     ESP_LOGI(TAG, "Battery settings saved to SD");
+    lockscreen_set_idle_minutes(app->model->battery.auto_sleep_minutes);
 }
 
 void settings_model_save_update(struct SettingsApp *app)

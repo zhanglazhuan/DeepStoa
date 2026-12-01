@@ -27,13 +27,11 @@ static void calendar_app_start(lv_obj_t *root, lv_group_t *group)
     ESP_LOGI(TAG, "calendar_app_start");
 
     calendar_model_init(&g_calendar_app);
+    if (!g_calendar_app.model) goto failed;
     calendar_controller_init(&g_calendar_app);
+    if (!g_calendar_app.controller) goto failed;
     calendar_view_init(&g_calendar_app);
-
-    if (!g_calendar_app.model || !g_calendar_app.controller || !g_calendar_app.view) {
-        ESP_LOGE(TAG, "init failed, aborting start");
-        return;
-    }
+    if (!g_calendar_app.view) goto failed;
 
     g_calendar_app.controller->model = g_calendar_app.model;
     g_calendar_app.controller->view  = g_calendar_app.view;
@@ -41,6 +39,16 @@ static void calendar_app_start(lv_obj_t *root, lv_group_t *group)
     PAGE_NAVIGATE_TO((&g_calendar_app), PAGE_CALENDAR_MONTH, NULL);
 
     ESP_LOGI(TAG, "calendar_app_start end");
+    return;
+failed:
+    ESP_LOGE(TAG, "Unable to start calendar: not enough memory");
+    calendar_view_deinit(&g_calendar_app);
+    calendar_controller_deinit(&g_calendar_app);
+    calendar_model_deinit(&g_calendar_app);
+    if (root) {
+        lv_obj_t *label = lv_label_create(root);
+        if (label) { lv_label_set_text(label, "Unable to open app: not enough memory"); lv_obj_center(label); }
+    }
 }
 
 static void calendar_app_stop(void)
@@ -53,8 +61,8 @@ static void calendar_app_stop(void)
      * 可能还排在队列里；end() 清掉 s_screen 才能让它作废。 */
     epd_region_end();
 
-    calendar_controller_deinit(&g_calendar_app);
     calendar_view_deinit(&g_calendar_app);
+    calendar_controller_deinit(&g_calendar_app);
     calendar_model_deinit(&g_calendar_app);
 
     memset(&g_calendar_app, 0, sizeof(CalendarApp));
@@ -62,6 +70,7 @@ static void calendar_app_stop(void)
 
 static bool calendar_app_back(void)
 {
+    if (!g_calendar_app.view) return false;
     if (!g_calendar_app.view) return false;
     return page_navigator_navigate_pop(&g_calendar_app.view->page_nav,
                                        &g_calendar_app);

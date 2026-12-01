@@ -37,7 +37,7 @@ static const char *TAG = "WiFi";
  * Internal State
  * ======================================================================== */
 
-static struct {
+typedef struct {
     bool initialized;
     bool radio_on;
     bool connected;
@@ -48,7 +48,9 @@ static struct {
     wifi_info_t cached_info;
     wifi_connected_cb_t on_connected;
     wifi_disconnected_cb_t on_disconnected;
-} s_wifi_ctx;
+} wifi_ctx_t;
+
+static wifi_ctx_t s_wifi_ctx;
 
 /* Event group bits */
 #define WIFI_CONNECTED_BIT     BIT0

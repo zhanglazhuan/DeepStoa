@@ -21,6 +21,8 @@
 #include "wifi_service.h"
 #include "audio_service.h"
 #include "ota.h"
+#include "usb_storage.h"
+#include "lockscreen.h"
 #include "time_service.h"
 #include "alarm_service.h"
 #include "launcher.h"
@@ -40,6 +42,7 @@
 #include "ft6336.h"
 #include "lv_status_bar.h"
 #include "battery.h"
+#include "power.h"
 #include "lv_alarm_alert.h"
 #include "ui_fonts.h"
 #include "lv_theme_hardcore.h"
@@ -65,6 +68,7 @@ void app_main(void)
     lv_init();
 
     // ---- 2. Init display (LVGL + e-ink) ----
+    power_prepare_boot();
     ESP_LOGI(TAG, "Init display...");
     display_control_init();
     if (!lv_display_get_default()) {
@@ -119,6 +123,14 @@ void app_main(void)
         }
     }
 
+    /* Gate low-battery boots before SD, Wi-Fi, audio or apps start. Only the
+     * single-line charge message is rendered, then the MCU returns to sleep. */
+    ESP_ERROR_CHECK(power_init());
+    while (!power_boot_allowed()) {
+        lv_timer_handler();
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+
     /* Prepare OTA queues; trial firmware is confirmed only after the launcher
      * is ready and the LVGL loop has continued for 15 seconds. */
     ESP_LOGI(TAG, "Init OTA...");
@@ -150,10 +162,11 @@ void app_main(void)
 
     /* 播放会话必须比 player app 活得久：退出播放器不该断音。 */
     audio_service_init();
+    ESP_ERROR_CHECK(usb_storage_init());
 
     // ---- 5. Init app manager ----
     ESP_LOGI(TAG, "Init App Manager...");
-    app_manager_init();
+    ESP_ERROR_CHECK(app_manager_init());
 
     // ---- 6. Register apps ----
     ESP_LOGI(TAG, "Register apps...");
@@ -174,13 +187,16 @@ void app_main(void)
     // ---- 7. Show launcher home ----
     ESP_LOGI(TAG, "Show launcher home...");
     launcher_home_ui();
+    ESP_ERROR_CHECK(lockscreen_init());
     ota_mark_system_ready();
+    power_mark_system_ready();
 
     ESP_LOGI(TAG, "=== DeepStoa Ready ===");
 
     // ---- 8. LVGL main loop ----
     while (1) {
         lv_timer_handler();
+        if (!power_is_shutting_down()) usb_storage_process();
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 }

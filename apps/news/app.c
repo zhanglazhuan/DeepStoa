@@ -23,13 +23,11 @@ static void news_app_start(lv_obj_t *root, lv_group_t *group)
     ESP_LOGI(TAG, "news_app_start");
 
     news_model_init(&g_news_app);
+    if (!g_news_app.model) goto failed;
     news_controller_init(&g_news_app);
+    if (!g_news_app.controller) goto failed;
     news_view_init(&g_news_app);
-
-    if (!g_news_app.model || !g_news_app.controller || !g_news_app.view) {
-        ESP_LOGE(TAG, "init failed, aborting start");
-        return;
-    }
+    if (!g_news_app.view) goto failed;
 
     g_news_app.controller->model = g_news_app.model;
     g_news_app.controller->view  = g_news_app.view;
@@ -39,14 +37,24 @@ static void news_app_start(lv_obj_t *root, lv_group_t *group)
     news_controller_start(&g_news_app);
 
     ESP_LOGI(TAG, "news_app_start end");
+    return;
+failed:
+    ESP_LOGE(TAG, "Unable to start news: not enough memory");
+    news_view_deinit(&g_news_app);
+    news_controller_deinit(&g_news_app);
+    news_model_deinit(&g_news_app);
+    if (root) {
+        lv_obj_t *label = lv_label_create(root);
+        if (label) { lv_label_set_text(label, "Unable to open app: not enough memory"); lv_obj_center(label); }
+    }
 }
 
 static void news_app_stop(void)
 {
     ESP_LOGI(TAG, "news_app_stop");
 
-    news_controller_deinit(&g_news_app);
     news_view_deinit(&g_news_app);
+    news_controller_deinit(&g_news_app);
     news_model_deinit(&g_news_app);
 
     memset(&g_news_app, 0, sizeof(NewsApp));
@@ -54,6 +62,7 @@ static void news_app_stop(void)
 
 static bool news_app_back(void)
 {
+    if (!g_news_app.view) return false;
     if (!g_news_app.view) return false;
     return page_navigator_navigate_pop(&g_news_app.view->page_nav, &g_news_app);
 }

@@ -235,7 +235,8 @@ void news_controller_start(NewsApp *app)
     if (!alive(app)) return;
 
     app->controller->splash_timer = lv_timer_create(splash_timer_cb, SPLASH_MS, app);
-    lv_timer_set_repeat_count(app->controller->splash_timer, 1);
+    if (app->controller->splash_timer) lv_timer_set_repeat_count(app->controller->splash_timer, 1);
+    else page_navigator_navigate_to(&app->view->page_nav, app, PAGE_NEWS_LIST, NULL);
 
     news_controller_load_first(app);
 }

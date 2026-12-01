@@ -385,8 +385,12 @@ static void picker_deleted_cb(lv_event_t *e)
      * 日历页了，在它上面 begin() 会把别人的页面切进窗口模式。 */
     if (!app || !app->view) return;
 
-    app->view->month_ctx.picker_sheet = NULL;
-    epd_region_begin(lv_screen_active());   /* 弹层没了，重新进局刷模式 */
+    MonthPageCtx *ctx = &app->view->month_ctx;
+    if (ctx->picker_overlay != lv_event_get_target(e)) return;
+    ctx->picker_sheet = NULL;
+    ctx->picker_overlay = NULL;
+    if (lv_screen_active() == lv_obj_get_screen(lv_event_get_target(e)))
+        epd_region_begin(lv_screen_active());   /* 弹层没了，重新进局刷模式 */
 }
 
 /** 给"正在看的那个月"描边。年份步进之后必须重算，否则边框会留在旧年份上。 */
@@ -434,6 +438,7 @@ void calendar_view_show_month_picker(CalendarApp *app)
     lv_bottom_sheet_t *bs = lv_bottom_sheet_create(lv_screen_active());
     if (!bs) return;
     ctx->picker_sheet = bs;
+    ctx->picker_overlay = bs->overlay;
     ctx->picker_year  = app->model->view_year;
 
     lv_bottom_sheet_add_header(bs, "Jump to month");

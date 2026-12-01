@@ -37,7 +37,7 @@ static const char *TAG = "ft6336";
 
 #define FT6336_REG_THRESHOLD        0x80   // touch threshold
 #define FT6336_REG_SAMPLE_RATE      0x88   // report rate
-#define FT6336_REG_POWER_MODE       0xA4   // power mode (0=normal, 3=sleep)
+#define FT6336_REG_POWER_MODE       0xA5   // PMODE: 0=active, 3=hibernate; 0xA4 is interrupt mode
 #define FT6336_REG_CHIP_ID          0xA8   // firmware / library version
 
 // ─── Internal state ────────────────────────────────────────────────────
@@ -298,6 +298,10 @@ esp_err_t ft6336_read(ft6336_touch_data_t *data)
 
 esp_err_t ft6336_sleep(bool enable)
 {
+    if (!s_i2c_dev) return ESP_ERR_INVALID_STATE;
     uint8_t mode = enable ? 0x03 : 0x00;
-    return ft6336_write_reg(FT6336_REG_POWER_MODE, mode);
+    esp_err_t err = ft6336_write_reg(FT6336_REG_POWER_MODE, mode);
+    /* The host resets the chip before resume; restore our touch threshold. */
+    if (err == ESP_OK && !enable) err = ft6336_write_reg(FT6336_REG_THRESHOLD, 30);
+    return err;
 }

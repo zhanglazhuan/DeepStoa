@@ -352,8 +352,10 @@ static void on_audio_event(audio_event_t ev, audio_err_t err, void *user_data)
 
 static void page_delete_cb(lv_event_t *e)
 {
-    audio_service_unsubscribe(on_audio_event);
-    if (s_ctx == lv_event_get_user_data(e)) s_ctx = NULL;
+    if (s_ctx == lv_event_get_user_data(e)) {
+        audio_service_unsubscribe(on_audio_event);
+        s_ctx = NULL;
+    }
 }
 
 static lv_obj_t* build_player_list_page(PlayerApp* app, void* user_data)
@@ -364,7 +366,7 @@ static lv_obj_t* build_player_list_page(PlayerApp* app, void* user_data)
     ViewListCtx *ctx = malloc(sizeof(ViewListCtx));
     if (!ctx) {
         ESP_LOGE(TAG, "Failed to allocate list page context");
-        return NULL;
+        return page.screen;
     }
     memset(ctx, 0, sizeof(ViewListCtx));
     app->view->page_nav.nav_ctx = ctx;

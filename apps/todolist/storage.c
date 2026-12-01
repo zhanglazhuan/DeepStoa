@@ -46,28 +46,30 @@ typedef struct {
 
 /* ── 延迟写入 ─────────────────────────────────────────────────────────── */
 
-static TodoListModel *s_model;
-static lv_timer_t    *s_flush_timer;
-static bool s_dirty_todo;
-static bool s_dirty_done;
-static bool s_dirty_meta;
+typedef struct {
+    TodoListModel *model;
+    lv_timer_t *flush_timer;
+    bool dirty_todo, dirty_done, dirty_meta;
+} todolist_storage_ctx_t;
+
+static todolist_storage_ctx_t s_todolist_storage_ctx;
 
 static void flush_timer_cb(lv_timer_t *t)
 {
     todolist_storage_flush();
-    if (!s_dirty_todo && !s_dirty_done && !s_dirty_meta) lv_timer_pause(t);
+    if (!s_todolist_storage_ctx.dirty_todo && !s_todolist_storage_ctx.dirty_done && !s_todolist_storage_ctx.dirty_meta) lv_timer_pause(t);
 }
 
 static void request_flush(void)
 {
-    if (!s_flush_timer) return;
-    lv_timer_reset(s_flush_timer);   /* 重新计时：连续改动合并成一次写入 */
-    lv_timer_resume(s_flush_timer);
+    if (!s_todolist_storage_ctx.flush_timer) return;
+    lv_timer_reset(s_todolist_storage_ctx.flush_timer);   /* 重新计时：连续改动合并成一次写入 */
+    lv_timer_resume(s_todolist_storage_ctx.flush_timer);
 }
 
-void todolist_storage_mark_todo_dirty(void) { s_dirty_todo = true; request_flush(); }
-void todolist_storage_mark_done_dirty(void) { s_dirty_done = true; request_flush(); }
-void todolist_storage_mark_meta_dirty(void) { s_dirty_meta = true; request_flush(); }
+void todolist_storage_mark_todo_dirty(void) { s_todolist_storage_ctx.dirty_todo = true; request_flush(); }
+void todolist_storage_mark_done_dirty(void) { s_todolist_storage_ctx.dirty_done = true; request_flush(); }
+void todolist_storage_mark_meta_dirty(void) { s_todolist_storage_ctx.dirty_meta = true; request_flush(); }
 
 static void write_format_tag(void)
 {
@@ -108,40 +110,40 @@ static bool write_meta(const TodoListModel *model)
 
 void todolist_storage_flush(void)
 {
-    if (!s_model) return;
-    if (!s_dirty_todo && !s_dirty_done && !s_dirty_meta) return;
+    if (!s_todolist_storage_ctx.model) return;
+    if (!s_todolist_storage_ctx.dirty_todo && !s_todolist_storage_ctx.dirty_done && !s_todolist_storage_ctx.dirty_meta) return;
 
-    if (s_dirty_todo) {
-        s_dirty_todo = !write_list(KV_TODOS, s_model->todo_tasks, s_model->todo_task_count);
+    if (s_todolist_storage_ctx.dirty_todo) {
+        s_todolist_storage_ctx.dirty_todo = !write_list(KV_TODOS, s_todolist_storage_ctx.model->todo_tasks, s_todolist_storage_ctx.model->todo_task_count);
     }
-    if (s_dirty_done) {
-        s_dirty_done = !write_list(KV_DONES, s_model->done_tasks, s_model->done_task_count);
+    if (s_todolist_storage_ctx.dirty_done) {
+        s_todolist_storage_ctx.dirty_done = !write_list(KV_DONES, s_todolist_storage_ctx.model->done_tasks, s_todolist_storage_ctx.model->done_task_count);
     }
-    if (s_dirty_meta) {
-        s_dirty_meta = !write_meta(s_model);
+    if (s_todolist_storage_ctx.dirty_meta) {
+        s_todolist_storage_ctx.dirty_meta = !write_meta(s_todolist_storage_ctx.model);
     }
     ESP_LOGD(TAG, "flushed");
 }
 
 void todolist_storage_init(TodoListModel* model)
 {
-    s_model = model;
-    s_dirty_todo = s_dirty_done = s_dirty_meta = false;
+    s_todolist_storage_ctx.model = model;
+    s_todolist_storage_ctx.dirty_todo = s_todolist_storage_ctx.dirty_done = s_todolist_storage_ctx.dirty_meta = false;
 
-    if (!s_flush_timer) {
-        s_flush_timer = lv_timer_create(flush_timer_cb, TODOLIST_FLUSH_DEBOUNCE_MS, NULL);
-        if (s_flush_timer) lv_timer_pause(s_flush_timer);
+    if (!s_todolist_storage_ctx.flush_timer) {
+        s_todolist_storage_ctx.flush_timer = lv_timer_create(flush_timer_cb, TODOLIST_FLUSH_DEBOUNCE_MS, NULL);
+        if (s_todolist_storage_ctx.flush_timer) lv_timer_pause(s_todolist_storage_ctx.flush_timer);
     }
 }
 
 void todolist_storage_deinit(void)
 {
     todolist_storage_flush();
-    if (s_flush_timer) {
-        lv_timer_delete(s_flush_timer);
-        s_flush_timer = NULL;
+    if (s_todolist_storage_ctx.flush_timer) {
+        lv_timer_delete(s_todolist_storage_ctx.flush_timer);
+        s_todolist_storage_ctx.flush_timer = NULL;
     }
-    s_model = NULL;
+    s_todolist_storage_ctx.model = NULL;
 }
 
 /* ── 加载 ─────────────────────────────────────────────────────────────── */
@@ -260,8 +262,8 @@ bool todolist_app_factory_reset(void) {
     struct fdb_blob blob;
 
     /* 别让延迟写入把旧数据盖回来 */
-    s_dirty_todo = s_dirty_done = s_dirty_meta = false;
-    if (s_flush_timer) lv_timer_pause(s_flush_timer);
+    s_todolist_storage_ctx.dirty_todo = s_todolist_storage_ctx.dirty_done = s_todolist_storage_ctx.dirty_meta = false;
+    if (s_todolist_storage_ctx.flush_timer) lv_timer_pause(s_todolist_storage_ctx.flush_timer);
 
     // 初始化配置
     todolist_config_t default_cfg = {

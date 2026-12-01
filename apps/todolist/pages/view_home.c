@@ -102,7 +102,8 @@ static void home_page_delete_cb(lv_event_t * e) {
     if (epd_region_is_active()) epd_region_end();
 }
 
-static lv_obj_t* build_home_page(TodoListApp* app) {
+static lv_obj_t* build_home_page(TodoListApp* app, void *user_data) {
+    (void)user_data;
     Page page = lv_page_create("TodoList", false, page_navigator_navigate_back, &app->view->page_nav);
 
     /* 用 Page 暴露的槽位，别再靠 lv_obj_get_child(header, 2) 这种魔法索引 ——

@@ -11,7 +11,8 @@
 #include "settings_controller.h"
 #include "lv_ui_style_guide.h"
 
-static lv_obj_t *build_battery_page(struct SettingsApp *app) {
+static lv_obj_t *build_battery_page(struct SettingsApp *app, void *user_data) {
+    (void)user_data;
     Page page = lv_page_create("Battery", true,
                                page_navigator_navigate_back, &app->view->page_nav);
     lv_obj_t *cont = page.container;

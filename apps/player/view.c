@@ -24,6 +24,7 @@ void player_view_init(struct PlayerApp *app) {
 
     // 初始化页面导航器
     page_navigator_page_t *registry = malloc(sizeof(page_navigator_page_t) * PAGE_PLAYER_ID_MAX);
+    if (!registry) { free(app->view); app->view = NULL; return; }
     memset(registry, 0, sizeof(page_navigator_page_t) * PAGE_PLAYER_ID_MAX);
     page_navigator_init(&app->view->page_nav, registry, PAGE_PLAYER_ID_MAX, app);
 
@@ -37,7 +38,6 @@ void player_view_deinit(struct PlayerApp *app) {
 
     if (app->view) {
         page_navigator_deinit(&app->view->page_nav);
-        free(app->view->page_nav.registry);
         free(app->view);
         app->view = NULL;
     }

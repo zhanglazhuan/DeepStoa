@@ -55,6 +55,8 @@ typedef struct {
     int  percent;    /* 0..100, or -1 before the first valid sample */
     bool charging;
     bool charging_known;
+    bool usb_connected; /* Independent of CHAG, including a full charger. */
+    bool usb_known;
 } app_event_battery_t;
 
 /* ── Callback ───────────────────────────────────────────────────────────── */

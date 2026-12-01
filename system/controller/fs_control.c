@@ -8,6 +8,7 @@
 #include "deepstoa_v1.h"
 #include "fs_control.h"
 #include "app_storage.h"
+#include "sd_access_guard.h"
 
 static const char *TAG = "fs_control";
 
@@ -17,6 +18,8 @@ static bool        s_mounted;
 esp_err_t fs_control_init(void)
 {
     if (s_mounted) return ESP_OK;
+    esp_err_t guard_err = sd_access_guard_init();
+    if (guard_err != ESP_OK) return guard_err;
 
     /* V1.1 J6 is powered directly by 3V3, not the audio EN_Power rail. */
 
@@ -69,10 +72,16 @@ esp_err_t fs_control_init(void)
 
 void fs_control_deinit(void)
 {
-    if (!s_mounted) return;
-    esp_vfs_fat_sdcard_unmount(FS_MOUNT_POINT, s_card);
+    (void)fs_control_unmount();
+}
+
+esp_err_t fs_control_unmount(void)
+{
+    if (!s_mounted) return ESP_OK;
+    esp_err_t err = esp_vfs_fat_sdcard_unmount(FS_MOUNT_POINT, s_card);
     s_card = NULL;
     s_mounted = false;
+    return err;
 }
 
 bool fs_control_is_mounted(void) { return s_mounted; }

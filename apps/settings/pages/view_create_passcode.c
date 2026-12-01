@@ -67,8 +67,6 @@ static void passcode_confirm(lv_event_t *e) {
         app->model->security.security_pin_enabled = 1;
         lv_textarea_set_text(ctx->passcode_input1, "");
         lv_textarea_set_text(ctx->passcode_input2, "");
-        free(ctx);
-        app->view->page_nav.nav_ctx = NULL;
         page_navigator_navigate_pop(&app->view->page_nav, app);
     } else {
         lv_textarea_set_text(ctx->passcode_input1, "");
@@ -82,9 +80,7 @@ static void passcode_confirm(lv_event_t *e) {
 
 static void passcode_back(lv_event_t *e) {
     SettingsApp *app = lv_event_get_user_data(e);
-    CreatePasscodeContext *ctx = (CreatePasscodeContext *)app->view->page_nav.nav_ctx;
     app->model->security.security_pin_enabled = 0;
-    if (ctx) { free(ctx); app->view->page_nav.nav_ctx = NULL; }
     page_navigator_navigate_pop(&app->view->page_nav, app);
 }
 
@@ -93,10 +89,11 @@ static lv_obj_t *build_create_passcode_page(struct SettingsApp *app, void *user_
                                page_navigator_navigate_back, &app->view->page_nav);
     lv_obj_t *cont = page.container;
 
-    CreatePasscodeContext *ctx = (CreatePasscodeContext *)user_data;
+    (void)user_data;
+    CreatePasscodeContext *ctx = NULL;
     if (!ctx) {
         ctx = malloc(sizeof(CreatePasscodeContext));
-        if (!ctx) return NULL;
+        if (!ctx) return page.screen;
         memset(ctx, 0, sizeof(*ctx));
     }
     app->view->page_nav.nav_ctx = ctx;

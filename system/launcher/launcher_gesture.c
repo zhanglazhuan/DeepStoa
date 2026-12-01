@@ -1,3 +1,5 @@
+#include "sd_access_guard.h"
+#include "lockscreen.h"
 /*
  * DeepStoa — Global Gesture Detection
  *
@@ -292,6 +294,7 @@ static bool action_pending;
 
 static void dispatch_swipe(void *data)
 {
+    if (sd_access_guard_is_blocked() || lockscreen_is_visible()) { action_pending = false; return; }
     edge_swipe_action_t action = (edge_swipe_action_t)(intptr_t)data;
     action_pending = false;
     if (action == EDGE_SWIPE_EXIT && app_manager_is_app_running()) {
@@ -305,6 +308,7 @@ static void dispatch_swipe(void *data)
 
 static bool observe_touch(const lv_point_t *point, bool pressed)
 {
+    if (sd_access_guard_is_blocked()) return false;
     edge_swipe_action_t action = edge_swipe_update(&swipe, point->x, point->y, pressed,
         epd_display_control_get_vertical_resolution());
     bool consume = swipe.claimed != EDGE_SWIPE_NONE || action != EDGE_SWIPE_NONE;

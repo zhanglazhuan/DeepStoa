@@ -6,8 +6,9 @@
 /* 声明导出的图片数据结构 */
 extern const lv_image_dsc_t app_news_cover;
 
-static lv_obj_t * build_launch_page(TodoListApp *app)
-{    
+static lv_obj_t * build_launch_page(TodoListApp *app, void *user_data)
+{
+    (void)user_data;
     /* 创建基础页面容器 */
     lv_obj_t *page = lv_obj_create(NULL);
     lv_obj_set_size(page, LV_PCT(100), LV_PCT(100));

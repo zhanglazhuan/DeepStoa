@@ -36,7 +36,7 @@ extern struct fdb_kvdb g_kvdb;
 
 /* 幂等：记下每条闹钟最近一次触发的“年内第几分钟”。
  * 时间服务在时区变更 / 首次对时时会补发一次 tick，同一分钟内可能来两次。 */
-static struct {
+typedef struct {
     alarm_t alarms[ALARM_MAX_COUNT];
     uint8_t count;
     uint16_t presets[ALARM_PRESET_COUNT];
@@ -48,7 +48,9 @@ static struct {
         int64_t start_uptime_ms;
         lv_timer_t *tick;          /* 只在 RUNNING 期间存在 */
     } timer;
-} s_alarm_ctx;
+} alarm_ctx_t;
+
+static alarm_ctx_t s_alarm_ctx;
 
 /* ── 持久化 ───────────────────────────────────────────────────────────── */
 

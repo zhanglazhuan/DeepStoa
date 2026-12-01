@@ -40,7 +40,7 @@ static atomic_bool s_tick_pending;
 
 /* ── 状态 ─────────────────────────────────────────────────────────────── */
 
-static struct {
+typedef struct {
     bool synced;
     bool fmt24;
     char tz[40];
@@ -56,7 +56,9 @@ static struct {
     portMUX_TYPE time_lock;
     time_service_rtc_backend_t rtc_backend;
     bool rtc_backend_set;
-} s_time_ctx = {
+} time_ctx_t;
+
+static time_ctx_t s_time_ctx = {
     .fmt24 = true,
     .tz = TZ_DEFAULT,
     .last_fired_minute = -1,

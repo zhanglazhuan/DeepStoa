@@ -11,14 +11,21 @@
  * later ones and their live-refresh stops working. */
 #define MAX_LISTENERS 16
 
-static app_event_cb_t s_listeners[MAX_LISTENERS];
-static int s_listener_count = 0;
+typedef struct {
+    app_event_cb_t listeners[MAX_LISTENERS];
+    int listener_count;
+} app_event_ctx_t;
+
+static app_event_ctx_t s_app_event_ctx;
 
 void app_event_register(app_event_cb_t cb)
 {
-    if (s_listener_count < MAX_LISTENERS) {
-        s_listeners[s_listener_count++] = cb;
-        printf("[app_event] register listener #%d (cb=%p)\n", s_listener_count, (void *)cb);
+    if (!cb) return;
+    for (int i = 0; i < s_app_event_ctx.listener_count; ++i)
+        if (s_app_event_ctx.listeners[i] == cb) return;
+    if (s_app_event_ctx.listener_count < MAX_LISTENERS) {
+        s_app_event_ctx.listeners[s_app_event_ctx.listener_count++] = cb;
+        printf("[app_event] register listener #%d (cb=%p)\n", s_app_event_ctx.listener_count, (void *)cb);
         fflush(stdout);
     } else {
         printf("[app_event] DROPPED listener (cb=%p) — MAX_LISTENERS=%d reached!\n",
@@ -29,9 +36,9 @@ void app_event_register(app_event_cb_t cb)
 
 void app_event_fire(app_event_t event, const void *data)
 {
-    for (int i = 0; i < s_listener_count; i++) {
-        if (s_listeners[i]) {
-            s_listeners[i](event, data);
+    for (int i = 0; i < s_app_event_ctx.listener_count; i++) {
+        if (s_app_event_ctx.listeners[i]) {
+            s_app_event_ctx.listeners[i](event, data);
         }
     }
 }

@@ -4,6 +4,8 @@
  */
 
 #include "lv_tab.h"
+#include "src/core/lv_obj_private.h"
+#include "src/core/lv_obj_class_private.h"
 #include <string.h>
 #include <stdlib.h>
 
@@ -11,6 +13,7 @@
 #define C_WHITE lv_color_white()
 
 struct _lv_tab_t {
+    lv_obj_t object;
     lv_obj_t   *root;
     lv_obj_t   *tab_bar;
     lv_obj_t   *content;
@@ -18,6 +21,11 @@ struct _lv_tab_t {
     uint32_t    active;
     lv_tab_changed_cb_t changed_cb;
     void       *cb_user_data;
+};
+
+static const lv_obj_class_t tab_class = {
+    .base_class = &lv_obj_class,
+    .instance_size = sizeof(lv_tab_t),
 };
 
 /* ── Internal: style helper ────────────────────────────────────────── */
@@ -86,12 +94,13 @@ lv_tab_t *lv_tab_create(lv_obj_t *parent, const char **names,
 {
     if (!parent || !names || count == 0) return NULL;
 
-    lv_tab_t *tab = calloc(1, sizeof(lv_tab_t));
+    lv_tab_t *tab = (lv_tab_t *)lv_obj_class_create_obj(&tab_class, parent);
     if (!tab) return NULL;
+    lv_obj_class_init_obj((lv_obj_t *)tab);
     tab->tab_count = count;
 
     /* Root */
-    tab->root = lv_obj_create(parent);
+    tab->root = (lv_obj_t *)tab;
     lv_obj_set_size(tab->root, LV_PCT(100), LV_PCT(100));
     lv_obj_set_style_pad_all(tab->root, 0, 0);
     lv_obj_set_style_border_width(tab->root, 0, 0);

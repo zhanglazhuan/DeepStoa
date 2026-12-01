@@ -42,6 +42,7 @@ typedef struct MonthPageCtx {
     /* 月份选择器。挂在 view 里，不再单独 malloc 塞进 page_nav.nav_ctx —— */
     /* 那块内存没人释放（page_navigator 只在换页时释放，而本 app 只有一页）。 */
     lv_bottom_sheet_t *picker_sheet;
+    lv_obj_t *picker_overlay;
     lv_obj_t          *picker_year_label;
     lv_obj_t          *picker_months;   /* 12 个月份格的父容器，子序号 0..11 = 1..12 月 */
     uint16_t           picker_year;

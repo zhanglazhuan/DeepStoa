@@ -201,7 +201,7 @@ static lv_obj_t* build_deck_form_page(struct AnkiApp* app, void* user_data) {
     if (!ctx) {
         ESP_LOGE(TAG, "Failed to allocate deck form context");
         lv_obj_delete(page.screen);
-        return NULL;
+        return page.screen;
     }
     memset(ctx, 0, sizeof(DeckFormContext));
     ctx->mode = mode;

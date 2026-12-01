@@ -23,6 +23,7 @@ void clock_view_init(ClockApp *app)
     memset(app->view, 0, sizeof(ClockView));
 
     page_navigator_page_t *registry = malloc(sizeof(page_navigator_page_t) * CLOCK_PAGE_ID_MAX);
+    if (!registry) { free(app->view); app->view = NULL; return; }
     memset(registry, 0, sizeof(page_navigator_page_t) * CLOCK_PAGE_ID_MAX);
     page_navigator_init(&app->view->page_nav, registry, CLOCK_PAGE_ID_MAX, app);
 
@@ -35,7 +36,6 @@ void clock_view_deinit(ClockApp *app)
 {
     if (app->view) {
         page_navigator_deinit(&app->view->page_nav);
-        free(app->view->page_nav.registry);
         free(app->view);
         app->view = NULL;
     }

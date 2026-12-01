@@ -72,7 +72,8 @@ static void on_click_reset_factory(lv_event_t *e) {
     lv_obj_add_event_cb(confirm_btn, on_confirm_reset, LV_EVENT_CLICKED, app);
 }
 
-static lv_obj_t *build_about_page(struct SettingsApp *app) {
+static lv_obj_t *build_about_page(struct SettingsApp *app, void *user_data) {
+    (void)user_data;
     Page page = lv_page_create("About", true, page_navigator_navigate_back, &app->view->page_nav);
     lv_obj_t *cont = page.container;
     lv_obj_set_flex_flow(cont, LV_FLEX_FLOW_COLUMN);

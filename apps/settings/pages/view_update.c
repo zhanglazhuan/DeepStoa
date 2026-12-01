@@ -21,17 +21,16 @@
 
 static const char *TAG = "settings_update";
 
-static lv_obj_t          *s_result_zone   = NULL;   /* 主页动态区 */
+typedef struct {
+    lv_obj_t *result_zone, *check_btn, *screen;
+    lv_bottom_sheet_t *sheet;
+    ota_update_info_t target;
+    lv_timer_t *status_poll;
+    uintptr_t generation;
+    ota_state_t observed_state;
+} settings_update_ctx_t;
 
-static lv_obj_t          *s_check_btn     = NULL;
-
-static lv_bottom_sheet_t *s_sheet         = NULL;
-
-static ota_update_info_t  s_target;
-static lv_obj_t *s_screen;
-static lv_timer_t *s_status_poll;
-static uintptr_t s_generation;
-static ota_state_t s_observed_state;
+static settings_update_ctx_t s_settings_update_ctx;
 
 static void toast(const char *msg) { lv_toast_show(msg, 3000); }
 
@@ -60,27 +59,27 @@ static void size_to_text(int bytes, char *out, size_t max)
 
 static void close_sheet(void)
 {
-    if (s_sheet) {
-        lv_bottom_sheet_close(s_sheet);
-        s_sheet = NULL;
+    if (s_settings_update_ctx.sheet) {
+        lv_bottom_sheet_close(s_settings_update_ctx.sheet);
+        s_settings_update_ctx.sheet = NULL;
     }
 }
 
 static void on_sheet_deleted(lv_event_t *e)
 {
-    if (s_sheet == lv_event_get_user_data(e)) s_sheet = NULL;
+    if (s_settings_update_ctx.sheet == lv_event_get_user_data(e)) s_settings_update_ctx.sheet = NULL;
 }
 
 static lv_obj_t *open_sheet(const char *title)
 {
     close_sheet();
-    s_sheet = lv_bottom_sheet_create(lv_screen_active());
-    if (!s_sheet) return NULL;
+    s_settings_update_ctx.sheet = lv_bottom_sheet_create(lv_screen_active());
+    if (!s_settings_update_ctx.sheet) return NULL;
 
-    lv_obj_add_event_cb(s_sheet->overlay, on_sheet_deleted, LV_EVENT_DELETE, s_sheet);
-    lv_bottom_sheet_add_header(s_sheet, title);
+    lv_obj_add_event_cb(s_settings_update_ctx.sheet->overlay, on_sheet_deleted, LV_EVENT_DELETE, s_settings_update_ctx.sheet);
+    lv_bottom_sheet_add_header(s_settings_update_ctx.sheet, title);
 
-    lv_obj_t *content = lv_bottom_sheet_get_content(s_sheet);
+    lv_obj_t *content = lv_bottom_sheet_get_content(s_settings_update_ctx.sheet);
     lv_obj_set_flex_flow(content, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_all(content, 16, 0);
     lv_obj_set_style_pad_row(content, 12, 0);
@@ -89,16 +88,16 @@ static lv_obj_t *open_sheet(const char *title)
 
 static void clear_result_zone(void)
 {
-    if (!s_result_zone || !lv_obj_is_valid(s_result_zone)) return;
-    lv_obj_clean(s_result_zone);
+    if (!s_settings_update_ctx.result_zone || !lv_obj_is_valid(s_settings_update_ctx.result_zone)) return;
+    lv_obj_clean(s_settings_update_ctx.result_zone);
 }
 
 static void show_status(const char *text)
 {
-    if (!s_result_zone || !lv_obj_is_valid(s_result_zone)) return;
-    lv_obj_clean(s_result_zone);
+    if (!s_settings_update_ctx.result_zone || !lv_obj_is_valid(s_settings_update_ctx.result_zone)) return;
+    lv_obj_clean(s_settings_update_ctx.result_zone);
 
-    lv_obj_t *lbl = lv_label_create(s_result_zone);
+    lv_obj_t *lbl = lv_label_create(s_settings_update_ctx.result_zone);
     lv_label_set_text(lbl, text);
     lv_label_set_long_mode(lbl, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(lbl, LV_PCT(100));
@@ -134,13 +133,13 @@ static void add_changelog_lines(lv_obj_t *parent, const char *changelog, int max
 static void on_confirm_install(lv_event_t *e)
 {
     SettingsApp *app = (SettingsApp *)lv_event_get_user_data(e);
-    ESP_LOGI(TAG, "user confirmed install of v%s", s_target.version);
-    if (!ota_install_async(&s_target)) {
+    ESP_LOGI(TAG, "user confirmed install of v%s", s_settings_update_ctx.target.version);
+    if (!ota_install_async(&s_settings_update_ctx.target)) {
         toast(ota_get_error()[0] ? ota_get_error() : "Cannot start update");
         return;
     }
     close_sheet();
-    PAGE_NAVIGATE_TO(app, PAGE_UPDATES_DOWNLOAD, &s_target);
+    PAGE_NAVIGATE_TO(app, PAGE_UPDATES_DOWNLOAD, &s_settings_update_ctx.target);
 }
 
 static void on_cancel_install(lv_event_t *e)
@@ -152,17 +151,17 @@ static void on_cancel_install(lv_event_t *e)
 static void show_confirm_sheet(SettingsApp *app)
 {
     char title[64];
-    snprintf(title, sizeof(title), "Install v%s?", s_target.version);
+    snprintf(title, sizeof(title), "Install v%s?", s_settings_update_ctx.target.version);
 
     lv_obj_t *content = open_sheet(title);
     if (!content) return;
 
     int battery = current_battery_percent();
-    int min_batt = s_target.min_battery > 0 ? s_target.min_battery : 30;
+    int min_batt = s_settings_update_ctx.target.min_battery > 0 ? s_settings_update_ctx.target.min_battery : 30;
 
     char notes[288];
     char size_text[32];
-    size_to_text(s_target.size, size_text, sizeof(size_text));
+    size_to_text(s_settings_update_ctx.target.size, size_text, sizeof(size_text));
     /* 两条硬性要求放最前面 —— 用户大概率只看第一行 */
     snprintf(notes, sizeof(notes),
              "%s"
@@ -171,7 +170,7 @@ static void show_confirm_sheet(SettingsApp *app)
              "\n"
              "Downloads %s over Wi-Fi.\n"
              "Choose when to restart after the update is ready.",
-             s_target.mandatory ? "This is a required update.\n\n" : "",
+             s_settings_update_ctx.target.mandatory ? "This is a required update.\n\n" : "",
              min_batt, size_text);
 
     lv_obj_t *lbl = lv_label_create(content);
@@ -219,10 +218,10 @@ static void on_install_clicked(lv_event_t *e)
     const ota_update_info_t *info = ota_get_pending();
     if (!info) { toast("No update available"); return; }
 
-    s_target = *info;          /* 拷一份，后面全程用这份，不再看 pending */
+    s_settings_update_ctx.target = *info;          /* 拷一份，后面全程用这份，不再看 pending */
     ota_state_t state = ota_get_state();
     if (state == OTA_READY || state == OTA_DOWNLOADING || state == OTA_VERIFYING) {
-        PAGE_NAVIGATE_TO(app, PAGE_UPDATES_DOWNLOAD, &s_target);
+        PAGE_NAVIGATE_TO(app, PAGE_UPDATES_DOWNLOAD, &s_settings_update_ctx.target);
         return;
     }
     show_confirm_sheet(app);
@@ -230,12 +229,12 @@ static void on_install_clicked(lv_event_t *e)
 
 static void render_update_card(SettingsApp *app, const ota_update_info_t *info)
 {
-    if (!s_result_zone || !lv_obj_is_valid(s_result_zone)) return;
-    lv_obj_clean(s_result_zone);
+    if (!s_settings_update_ctx.result_zone || !lv_obj_is_valid(s_settings_update_ctx.result_zone)) return;
+    lv_obj_clean(s_settings_update_ctx.result_zone);
 
     /* 描边卡片。NomadCast 用 0xCCCCCC 的浅灰边把"新版本"这块圈出来，
      * 1bit 屏上没有灰，改 1px 黑边 —— 和本工程"普通卡片 1px"的约定一致。 */
-    lv_obj_t *card = lv_obj_create(s_result_zone);
+    lv_obj_t *card = lv_obj_create(s_settings_update_ctx.result_zone);
     lv_obj_set_width(card, LV_PCT(100));
     lv_obj_set_height(card, LV_SIZE_CONTENT);
     lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
@@ -298,15 +297,15 @@ static void render_update_card(SettingsApp *app, const ota_update_info_t *info)
 static void on_check_done(ota_check_result_t result, const ota_update_info_t *info,
                           void *user_data)
 {
-    if ((uintptr_t)user_data != s_generation) return;
+    if ((uintptr_t)user_data != s_settings_update_ctx.generation) return;
     SettingsApp *app = &g_settings_app;
     if (!app->view || !app->model) return;
-    s_observed_state = ota_get_state();
+    s_settings_update_ctx.observed_state = ota_get_state();
 
     /* 查更新过程中用户可能已经退出这一页了 */
-    if (!s_result_zone || !lv_obj_is_valid(s_result_zone)) return;
-    if (s_check_btn && lv_obj_is_valid(s_check_btn)) {
-        lv_obj_clear_state(s_check_btn, LV_STATE_DISABLED);
+    if (!s_settings_update_ctx.result_zone || !lv_obj_is_valid(s_settings_update_ctx.result_zone)) return;
+    if (s_settings_update_ctx.check_btn && lv_obj_is_valid(s_settings_update_ctx.check_btn)) {
+        lv_obj_clear_state(s_settings_update_ctx.check_btn, LV_STATE_DISABLED);
     }
 
     switch (result) {
@@ -350,11 +349,11 @@ static void poll_update_state(lv_timer_t *timer)
 {
     SettingsApp *app = lv_timer_get_user_data(timer);
     ota_state_t state = ota_get_state();
-    if (state == s_observed_state) return;
-    s_observed_state = state;
+    if (state == s_settings_update_ctx.observed_state) return;
+    s_settings_update_ctx.observed_state = state;
     bool blocked = state == OTA_CHECKING || state == OTA_DOWNLOADING || state == OTA_VERIFYING || state == OTA_READY;
-    if (blocked) lv_obj_add_state(s_check_btn, LV_STATE_DISABLED);
-    else lv_obj_remove_state(s_check_btn, LV_STATE_DISABLED);
+    if (blocked) lv_obj_add_state(s_settings_update_ctx.check_btn, LV_STATE_DISABLED);
+    else lv_obj_remove_state(s_settings_update_ctx.check_btn, LV_STATE_DISABLED);
     if (state == OTA_CHECKING) show_status("Checking...");
     else {
         const ota_update_info_t *pending = ota_get_pending();
@@ -375,22 +374,22 @@ static void on_check_clicked(lv_event_t *e)
     /* 这条是常驻的：查更新要几秒，墨水屏上没有转圈动画，
      * 必须留一行字告诉用户点下去了 —— toast 3 秒就没了，撑不到结果回来。 */
     show_status("Checking...");
-    if (s_check_btn) lv_obj_add_state(s_check_btn, LV_STATE_DISABLED);
+    if (s_settings_update_ctx.check_btn) lv_obj_add_state(s_settings_update_ctx.check_btn, LV_STATE_DISABLED);
 
-    if (!ota_check_async(manifest_url_of(app), on_check_done, (void *)s_generation)) {
-        if (s_check_btn) lv_obj_clear_state(s_check_btn, LV_STATE_DISABLED);
+    if (!ota_check_async(manifest_url_of(app), on_check_done, (void *)s_settings_update_ctx.generation)) {
+        if (s_settings_update_ctx.check_btn) lv_obj_clear_state(s_settings_update_ctx.check_btn, LV_STATE_DISABLED);
         show_status(ota_get_error()[0] ? ota_get_error() : "Cannot check for updates");
     }
 }
 
 static void on_update_page_delete(lv_event_t *e)
 {
-    if (lv_event_get_target(e) != s_screen) return;
-    ota_cancel_check_callback((void *)s_generation);
-    if (s_status_poll) { lv_timer_delete(s_status_poll); s_status_poll = NULL; }
-    s_screen = NULL;
-    s_result_zone = NULL;
-    s_check_btn   = NULL;
+    if (lv_event_get_target(e) != s_settings_update_ctx.screen) return;
+    ota_cancel_check_callback((void *)s_settings_update_ctx.generation);
+    if (s_settings_update_ctx.status_poll) { lv_timer_delete(s_settings_update_ctx.status_poll); s_settings_update_ctx.status_poll = NULL; }
+    s_settings_update_ctx.screen = NULL;
+    s_settings_update_ctx.result_zone = NULL;
+    s_settings_update_ctx.check_btn   = NULL;
     close_sheet();
 }
 
@@ -400,9 +399,9 @@ static lv_obj_t *build_update_page(void *handle, void *user_data)
     SettingsApp *app = handle;
     Page page = lv_page_create("Update", true,
                                page_navigator_navigate_back, &app->view->page_nav);
-    s_screen = page.screen;
-    ++s_generation;
-    if (!s_generation) ++s_generation;
+    s_settings_update_ctx.screen = page.screen;
+    ++s_settings_update_ctx.generation;
+    if (!s_settings_update_ctx.generation) ++s_settings_update_ctx.generation;
     lv_obj_t *cont = page.container;
     lv_obj_set_flex_flow(cont, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(cont, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START,
@@ -417,30 +416,30 @@ static lv_obj_t *build_update_page(void *handle, void *user_data)
     lv_label_set_text(cur_ver, ota_running_version());
 
     /* 查更新 —— 白底描边，不抢 Download & Install 的强调 */
-    s_check_btn = lv_button_create(cont);
-    ui_style_set_btn_secondary(s_check_btn);
-    lv_obj_set_style_bg_opa(s_check_btn, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(s_check_btn, lv_color_white(), 0);
-    lv_obj_set_size(s_check_btn, LV_PCT(100), UI_BTN_H_LARGE);
-    lv_obj_add_event_cb(s_check_btn, on_check_clicked, LV_EVENT_CLICKED, app);
-    lv_obj_t *cb_lbl = lv_label_create(s_check_btn);
+    s_settings_update_ctx.check_btn = lv_button_create(cont);
+    ui_style_set_btn_secondary(s_settings_update_ctx.check_btn);
+    lv_obj_set_style_bg_opa(s_settings_update_ctx.check_btn, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(s_settings_update_ctx.check_btn, lv_color_white(), 0);
+    lv_obj_set_size(s_settings_update_ctx.check_btn, LV_PCT(100), UI_BTN_H_LARGE);
+    lv_obj_add_event_cb(s_settings_update_ctx.check_btn, on_check_clicked, LV_EVENT_CLICKED, app);
+    lv_obj_t *cb_lbl = lv_label_create(s_settings_update_ctx.check_btn);
     lv_label_set_text(cb_lbl, "Check for Update");
     lv_obj_center(cb_lbl);
 
     /* 动态区：检查结果 / 新版本卡片 */
-    s_result_zone = lv_obj_create(cont);
-    lv_obj_remove_style_all(s_result_zone);
-    lv_obj_set_width(s_result_zone, LV_PCT(100));
-    lv_obj_set_height(s_result_zone, LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(s_result_zone, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(s_result_zone, 8, 0);
+    s_settings_update_ctx.result_zone = lv_obj_create(cont);
+    lv_obj_remove_style_all(s_settings_update_ctx.result_zone);
+    lv_obj_set_width(s_settings_update_ctx.result_zone, LV_PCT(100));
+    lv_obj_set_height(s_settings_update_ctx.result_zone, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(s_settings_update_ctx.result_zone, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(s_settings_update_ctx.result_zone, 8, 0);
 
     /* Restore a manually discovered update or an installation in progress. */
     const ota_update_info_t *pending = ota_get_pending();
     if (pending) render_update_card(app, pending);
-    s_observed_state = (ota_state_t)-1;
-    s_status_poll = lv_timer_create(poll_update_state, 500, app);
-    if (s_status_poll) poll_update_state(s_status_poll);
+    s_settings_update_ctx.observed_state = (ota_state_t)-1;
+    s_settings_update_ctx.status_poll = lv_timer_create(poll_update_state, 500, app);
+    if (s_settings_update_ctx.status_poll) poll_update_state(s_settings_update_ctx.status_poll);
 
     lv_obj_add_event_cb(page.screen, on_update_page_delete, LV_EVENT_DELETE, NULL);
     return page.screen;

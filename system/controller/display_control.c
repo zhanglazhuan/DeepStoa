@@ -18,7 +18,7 @@
 #define FRAME_POOL_COUNT (DISPLAY_FRAME_BUFFERS + 1)
 
 static const char *TAG = "display_ctrl";
-static struct {
+typedef struct {
     lv_display_t *display;
     TaskHandle_t ui_task, worker;
     SemaphoreHandle_t mutex, started, stopped;
@@ -40,7 +40,9 @@ static struct {
     display_state_t requested_power, applied_power;
     bool power_dirty, stop;
     uint8_t draw_buffer[DRAW_BUF_SIZE] __attribute__((aligned(4)));
-} s;
+} display_ctx_t;
+
+static display_ctx_t s;
 static atomic_bool s_trace;
 static atomic_uint_least32_t s_refreshes;
 

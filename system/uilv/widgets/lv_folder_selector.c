@@ -198,7 +198,8 @@ static void update_hint(fs_selector_ctx_t *ctx)
     if (!ctx->list_ok) {
         lv_label_set_text(ctx->hint_label, "SD card unavailable");
     } else if (ctx->visible_count == 0) {
-        lv_label_set_text(ctx->hint_label, "No matching files");
+        bool dir_mode = ctx->mode == FS_SEL_MODE_SINGLE_DIR || ctx->mode == FS_SEL_MODE_MULTI_DIR;
+        lv_label_set_text(ctx->hint_label, dir_mode ? "No subfolders" : "No matching files");
     } else if (ctx->selected_count == 0) {
         lv_label_set_text(ctx->hint_label, "Nothing selected");
     } else if (ctx->selected_count == 1) {
@@ -289,6 +290,10 @@ static void confirm_event_handler(lv_event_t *e)
     if (!ctx || !ctx->callback) return;
 
     memset(&ctx->final_selection, 0, sizeof(fs_selection_t));
+
+    /* Directory navigation can end at a leaf containing only image files. */
+    if (ctx->selected_count == 0 && ctx->list_ok && ctx->mode == FS_SEL_MODE_SINGLE_DIR)
+        toggle_selection(ctx, ctx->current_path, true);
 
     if (ctx->selected_count == 0) {
         ESP_LOGW(TAG, "OK pressed with nothing selected");

@@ -41,9 +41,7 @@ void calendar_view_deinit(CalendarApp *app)
 {
     if (!app->view) return;
 
-    page_navigator_page_t *registry = app->view->page_nav.registry;
     page_navigator_deinit(&app->view->page_nav);
-    free(registry);
     free(app->view);
     app->view = NULL;
 }

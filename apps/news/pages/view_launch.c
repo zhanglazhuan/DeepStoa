@@ -6,8 +6,9 @@
 /* 声明导出的图片数据结构 */
 extern const lv_image_dsc_t app_news_cover;
 
-static lv_obj_t * build_launch_page(void *arg)
+static lv_obj_t * build_launch_page(void *arg, void *user_data)
 {
+    (void)user_data;
     NewsApp *app = (NewsApp *)arg;
 
     /* 创建基础页面容器 */

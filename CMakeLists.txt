@@ -29,6 +29,7 @@ set(EXTRA_COMPONENT_DIRS
     ${CMAKE_SOURCE_DIR}/system/services/logs
     ${CMAKE_SOURCE_DIR}/system/services/monitor
     ${CMAKE_SOURCE_DIR}/system/services/battery
+    ${CMAKE_SOURCE_DIR}/system/services/power
     ${CMAKE_SOURCE_DIR}/system/services/wifi
     ${CMAKE_SOURCE_DIR}/system/services/time
     ${CMAKE_SOURCE_DIR}/system/services/weather_service
@@ -36,6 +37,8 @@ set(EXTRA_COMPONENT_DIRS
     ${CMAKE_SOURCE_DIR}/system/services/flash
     ${CMAKE_SOURCE_DIR}/system/services/audio
     ${CMAKE_SOURCE_DIR}/system/services/ota
+    ${CMAKE_SOURCE_DIR}/system/services/usb_storage
+    ${CMAKE_SOURCE_DIR}/system/services/lockscreen
     ${CMAKE_SOURCE_DIR}/system/services/pomodoro_service
     ${CMAKE_SOURCE_DIR}/apps/settings
     ${CMAKE_SOURCE_DIR}/apps/wallpaper

@@ -32,10 +32,12 @@ static const char *TAG = "settings_view";
 void settings_view_init(struct SettingsApp *app)
 {
     app->view = (SettingsView *)malloc(sizeof(SettingsView));
+    if (!app->view) return;
     memset(app->view, 0, sizeof(SettingsView));
 
     page_navigator_page_t *registry =
         (page_navigator_page_t *)malloc(sizeof(page_navigator_page_t) * SETTINGS_PAGE_ID_MAX);
+    if (!registry) { free(app->view); app->view = NULL; return; }
     memset(registry, 0, sizeof(page_navigator_page_t) * SETTINGS_PAGE_ID_MAX);
 
     page_navigator_init(&app->view->page_nav, registry, SETTINGS_PAGE_ID_MAX, app);
@@ -64,7 +66,6 @@ void settings_view_deinit(struct SettingsApp *app)
 {
     if (app->view) {
         page_navigator_deinit(&app->view->page_nav);
-        free(app->view->page_nav.registry);
         free(app->view);
         app->view = NULL;
     }

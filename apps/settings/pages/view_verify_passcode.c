@@ -22,8 +22,6 @@ typedef struct {
 
 static void verify_passcode_back(lv_event_t *e) {
     SettingsApp *app = lv_event_get_user_data(e);
-    VerifyPasscodeContext *ctx = (VerifyPasscodeContext *)app->view->page_nav.nav_ctx;
-    if (ctx) { free(ctx); app->view->page_nav.nav_ctx = NULL; }
     page_navigator_navigate_pop(&app->view->page_nav, app);
 }
 
@@ -38,10 +36,8 @@ static void verify_passcode_confirm(lv_event_t *e) {
     if (ctx->verify_purpose == 1) {
         app->model->security.security_pin_enabled = 0;
         memset(app->model->security.security_pin, 0, sizeof(app->model->security.security_pin));
-        free(ctx); app->view->page_nav.nav_ctx = NULL;
         page_navigator_navigate_pop(&app->view->page_nav, app);
     } else if (ctx->verify_purpose == 2) {
-        free(ctx); app->view->page_nav.nav_ctx = NULL;
         PAGE_NAVIGATE_TO(app, PAGE_SECURITY_CREATE, NULL);
     }
 }
@@ -54,7 +50,7 @@ static lv_obj_t *build_verify_passcode_page(struct SettingsApp *app, void *user_
     VerifyPasscodeContext *ctx = NULL;
     if (!ctx) {
         ctx = malloc(sizeof(VerifyPasscodeContext));
-        if (!ctx) return NULL;
+        if (!ctx) return page.screen;
         memset(ctx, 0, sizeof(*ctx));
     }
     ctx->verify_purpose = (int)(intptr_t)user_data;

@@ -9,8 +9,61 @@
 #include "lv_page.h"
 #include "lv_theme_hardcore.h"
 #include "esp_log.h"
+#include "src/core/lv_obj_private.h"
+#include "src/core/lv_obj_class_private.h"
 
 static const char *TAG = "lv_page";
+
+typedef struct page_screen {
+    lv_obj_t object;
+    struct page_screen *next;
+    const void *owner;
+    void *context;
+    void (*destroy_context)(void *);
+} page_screen_t;
+
+typedef struct {
+    page_screen_t *screens;
+} page_ctx_t;
+
+static page_ctx_t s_page_ctx;
+
+static void page_destructor(const lv_obj_class_t *class_p, lv_obj_t *object)
+{
+    (void)class_p;
+    page_screen_t *page = (page_screen_t *)object;
+    page_screen_t **entry = &s_page_ctx.screens;
+    while (*entry && *entry != page) entry = &(*entry)->next;
+    if (*entry) *entry = page->next;
+    if (page->destroy_context) page->destroy_context(page->context);
+}
+
+static const lv_obj_class_t page_class = {
+    .base_class = &lv_obj_class,
+    .instance_size = sizeof(page_screen_t),
+    .destructor_cb = page_destructor,
+};
+
+void lv_page_set_owner(lv_obj_t *screen, const void *owner, void *context,
+                       void (*destroy_context)(void *))
+{
+    LV_ASSERT_OBJ(screen, &page_class);
+    page_screen_t *page = (page_screen_t *)screen;
+    page->owner = owner;
+    page->context = context;
+    page->destroy_context = destroy_context;
+}
+
+void lv_page_delete_owned(const void *owner)
+{
+    if (!owner) return;
+    page_screen_t *page = s_page_ctx.screens;
+    while (page) {
+        page_screen_t *next = page->next;
+        if (page->owner == owner) lv_obj_delete((lv_obj_t *)page);
+        page = next;
+    }
+}
 
 Page lv_page_create(const char *title, bool allow_back, lv_event_cb_t back_cb, void *user_data)
 {
@@ -18,7 +71,12 @@ Page lv_page_create(const char *title, bool allow_back, lv_event_cb_t back_cb, v
     memset(&page, 0, sizeof(page));
 
     /* 1. Screen — strip theme padding; spacer handles top, container fills rest */
-    page.screen = lv_obj_create(NULL);
+    page.screen = lv_obj_class_create_obj(&page_class, NULL);
+    if (!page.screen) return page;
+    lv_obj_class_init_obj(page.screen);
+    page_screen_t *screen = (page_screen_t *)page.screen;
+    screen->next = s_page_ctx.screens;
+    s_page_ctx.screens = screen;
     lv_obj_set_style_pad_all(page.screen, 0, 0);
     lv_obj_set_flex_flow(page.screen, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_scrollbar_mode(page.screen, LV_SCROLLBAR_MODE_OFF);

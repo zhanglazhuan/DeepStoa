@@ -25,11 +25,15 @@ ClockApp g_clock_app;
 
 static void clock_app_start(lv_obj_t *root, lv_group_t *group)
 {
+    (void)group;
     ESP_LOGI(TAG, "clock_app_start");
 
     clock_model_init(&g_clock_app);
+    if (!g_clock_app.model) goto failed;
     clock_controller_init(&g_clock_app);
+    if (!g_clock_app.controller) goto failed;
     clock_view_init(&g_clock_app);
+    if (!g_clock_app.view) goto failed;
 
     g_clock_app.controller->model = g_clock_app.model;
     g_clock_app.controller->view  = g_clock_app.view;
@@ -37,14 +41,24 @@ static void clock_app_start(lv_obj_t *root, lv_group_t *group)
     PAGE_NAVIGATE_TO((&g_clock_app), PAGE_CLOCK_MAIN, NULL);
 
     ESP_LOGI(TAG, "clock_app_start end");
+    return;
+failed:
+    ESP_LOGE(TAG, "Unable to start clock: not enough memory");
+    clock_view_deinit(&g_clock_app);
+    clock_controller_deinit(&g_clock_app);
+    clock_model_deinit(&g_clock_app);
+    if (root) {
+        lv_obj_t *label = lv_label_create(root);
+        if (label) { lv_label_set_text(label, "Unable to open app: not enough memory"); lv_obj_center(label); }
+    }
 }
 
 static void clock_app_stop(void)
 {
     ESP_LOGI(TAG, "clock_app_stop");
 
-    clock_controller_deinit(&g_clock_app);
     clock_view_deinit(&g_clock_app);
+    clock_controller_deinit(&g_clock_app);
     clock_model_deinit(&g_clock_app);
 
     memset(&g_clock_app, 0, sizeof(ClockApp));
@@ -52,7 +66,7 @@ static void clock_app_stop(void)
 
 static bool clock_app_back(void)
 {
-    return clock_controller_back(&g_clock_app);
+    return g_clock_app.view && g_clock_app.model && clock_controller_back(&g_clock_app);
 }
 
 static application_t clock_app = {
